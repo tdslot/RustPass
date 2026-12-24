@@ -1,0 +1,62 @@
+name: Verify inspector selection
+on:
+  push:
+    branches: [ci/verify-selection]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: relay-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    if: github.repository == 'tdslot/RustPass'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 47b6cfeb1c35185d844ed620feff588ee5b9461a
+          path: harness
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb-shape0-dev libxcb-xfixes0-dev libgl1-mesa-dev libgtk-3-dev xvfb openbox x11-utils xauth xdotool imagemagick tesseract-ocr libgl1-mesa-dri
+      - name: Build CLI (Linux enables the X11 backend)
+        id: build
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --bin rustpass-cli ${{ runner.os == 'Linux' && '--features eframe/x11 --bin rustpass' || '--locked' }}
+      - name: Exercise init and check on a temporary KDBX
+        run: python harness/scripts/relay_smoke.py target/debug/rustpass-cli${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Exercise the native desktop with bundled demonstration data
+        if: "!cancelled() && runner.os == 'Linux' && steps.build.outcome == 'success'"
+        run: xvfb-run -a -s "-screen 0 1440x900x24" bash harness/scripts/relay_desktop.sh
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled() && runner.os == 'Linux'"
+        with:
+          name: relay-showcase
+          path: captures/*.png
+          retention-days: 3
+      - name: Run library and CLI tests
+        if: "!cancelled() && steps.build.outcome == 'success'"
+        run: cargo +stable test --locked ${{ runner.os == 'Linux' && '--features eframe/x11' || '' }} --lib --bin rustpass-cli
