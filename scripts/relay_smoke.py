@@ -17,7 +17,8 @@ def require(ok, message):
 
 
 def test(exe, root):
-    db = root / 'lab.kdbx'
+    # The CLI treats a leading group matching the database stem as its root.
+    db = root / 'fixture.kdbx'
     store = root / 'profiles.json'
     env = root / '.env.rp'
     master, value, replacement = [secrets.token_hex(20) for _ in range(3)]
@@ -49,7 +50,7 @@ def test(exe, root):
         require(rows == [(key, expected)], 'Expected status ' + expected)
         print('PASS check', expected, '| unchanged files, no test secret in output')
 
-    run(['db-create', '-p', str(db)], [master])
+    run(['db-create', '-p', '-t', '150', str(db)], [master])
     run(['mkdir', str(db), 'Lab'])
     add = ['add', '-p', '-u', 'demo', str(db), 'Lab/Database']
     run(add, [value])
