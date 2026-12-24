@@ -1,0 +1,47 @@
+name: Relay CLI smoke
+on:
+  push:
+    branches: [ci/relay-smoke]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: relay-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    if: github.repository == 'tdslot/RustPass'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-shape0-dev libxcb-xfixes0-dev libgl1-mesa-dev libgtk-3-dev
+      - name: Build locked CLI
+        id: build
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --locked --bin rustpass-cli
+      - name: Exercise init and check on a temporary KDBX
+        run: python scripts/relay_smoke.py target/debug/rustpass-cli${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Run library and CLI tests
+        if: "!cancelled() && steps.build.outcome == 'success'"
+        run: cargo +stable test --locked --lib --bin rustpass-cli
