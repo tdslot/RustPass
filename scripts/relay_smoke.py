@@ -1,0 +1,89 @@
+"""RustPass 0.2.1 CLI smoke test. Python 3.9+, no packages required.
+Windows: py -3 relay_smoke.py ./rustpass-cli.exe
+Linux: python3 relay_smoke.py ./rustpass-cli
+Only pass a verified executable. Never supply a real database or credentials.
+"""
+from pathlib import Path
+import json
+import secrets
+import subprocess
+import sys
+import tempfile
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def test(exe, root):
+    db = root / 'lab.kdbx'
+    store = root / 'profiles.json'
+    env = root / '.env.rp'
+    master, value, replacement = [secrets.token_hex(20) for _ in range(3)]
+    profile = ['--profile', 'relaytest', '--profile-store', str(store)]
+    ref = 'rp://Lab/Database/password'
+    key = 'POSTGRES_PASSWORD'
+
+    def run(args, answers=(), success=True):
+        proc = subprocess.run([str(exe), *args], cwd=root, timeout=120,
+                              input=('\n'.join([master, *answers]) + '\n').encode(),
+                              capture_output=True)
+        for secret in (master, value, replacement):
+            require(secret.encode() not in proc.stdout + proc.stderr,
+                    'Synthetic secret in output of ' + args[0])
+        require((proc.returncode == 0) == success,
+                f'{args[0]} unexpected exit {proc.returncode}')
+        return proc.stdout
+
+    def check(expected):
+        before = db.read_bytes(), env.read_bytes(), store.read_bytes()
+        raw = run(['check', '--json', *profile], success=expected == 'OK')
+        require(before == (db.read_bytes(), env.read_bytes(), store.read_bytes()),
+                'check modified a fixture')
+        report = json.loads(raw)
+        rows = [(r['name'], r['status']) for r in report['results']]
+        require(rows == [(key, expected)], 'Expected status ' + expected)
+        print('PASS check', expected, '| unchanged files, no test secret in output')
+
+    run(['db-create', '-p', str(db)], [master])
+    run(['mkdir', str(db), 'Lab'])
+    add = ['add', '-p', '-u', 'demo', str(db), 'Lab/Database']
+    run(add, [value])
+    (root / '.env.example').write_text(key + '=\n', encoding='utf-8')
+    init = ['init', *profile, str(db)]
+    original = db.read_bytes()
+    run(init, [ref, 'n'])
+    require(not env.exists() and not store.exists() and db.read_bytes() == original,
+            'Cancelled init wrote files')
+    print('PASS cancelled init')
+    run(init, [ref, 'y'])
+    require(env.read_text(encoding='utf-8').strip() == key + '=' + ref,
+            'Unexpected mapping')
+    require(db.read_bytes() == original, 'init modified the KDBX')
+    for path in [store, env]:
+        require(all(s.encode() not in path.read_bytes() for s in (master, value)),
+                'Synthetic secret in profile or mapping')
+    print('PASS explicit approval')
+    check('OK')
+    saved = env.read_bytes()
+    env.write_text(key + '=rp://Lab/Database/username\n', encoding='utf-8')
+    check('UNAPPROVED')
+    env.write_bytes(saved)
+    run(['edit', '-t', 'Renamed', str(db), 'Lab/Database'])
+    print('After rename')
+    check('OK')
+    run(add, [replacement])
+    print('After a different entry takes the original path')
+    check('ENTRY_CHANGED')
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 2 or not Path(sys.argv[1]).is_file():
+        sys.exit('Pass the path to the verified rustpass-cli executable.')
+    try:
+        with tempfile.TemporaryDirectory(prefix='relay-smoke-') as tmp:
+            test(Path(sys.argv[1]).resolve(), Path(tmp))
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as err:
+        sys.exit('FAIL: ' + str(err))
+    print('PASS all checks. Temporary project removed.')
