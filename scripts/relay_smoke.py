@@ -32,6 +32,9 @@ def test(exe, root):
         for secret in (master, value, replacement):
             require(secret.encode() not in proc.stdout + proc.stderr,
                     'Synthetic secret in output of ' + args[0])
+        if (proc.returncode == 0) != success:
+            # Only the isolated, synthetic fixture is used here.
+            print((proc.stdout + proc.stderr).decode('utf-8', 'replace')[-1200:])
         require((proc.returncode == 0) == success,
                 f'{args[0]} unexpected exit {proc.returncode}')
         return proc.stdout
