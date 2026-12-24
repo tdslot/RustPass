@@ -70,6 +70,40 @@ def test(exe, root):
                 'Synthetic secret in profile or mapping')
     print('PASS explicit approval')
     check('OK')
+    if '--compose' in sys.argv[2:]:
+        # RustPass validates the reference. Supply the same synthetic value
+        # independently to Compose. No CLI injection is assumed.
+        import os
+        (root / 'compose.yaml').write_text("""services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+""", encoding='utf-8')
+
+        def compose(*args):
+            result = subprocess.run(['docker', 'compose', '-p', 'relayfixture', *args],
+                                    cwd=root, env={**os.environ, key: value},
+                                    capture_output=True, timeout=180)
+            require(result.returncode == 0, 'Compose failed: ' + args[0])
+            return result.stdout.strip()
+
+        try:
+            compose('up', '-d', '--wait')
+            check('OK')
+            result = compose('exec', '-T', 'db', 'sh', '-c',
+                             'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U postgres -Atc "SELECT 1"')
+            require(result == b'1', 'SQL check failed')
+            print('PASS Compose PostgreSQL TCP login and SELECT 1')
+        finally:
+            compose('down', '-v')
     saved = env.read_bytes()
     env.write_text(key + '=rp://Lab/Database/username\n', encoding='utf-8')
     check('UNAPPROVED')
@@ -83,7 +117,7 @@ def test(exe, root):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 2 or not Path(sys.argv[1]).is_file():
+    if len(sys.argv) not in (2, 3) or not Path(sys.argv[1]).is_file():
         sys.exit('Pass the path to the verified rustpass-cli executable.')
     try:
         with tempfile.TemporaryDirectory(prefix='relay-smoke-') as tmp:
