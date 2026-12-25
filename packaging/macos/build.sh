@@ -46,7 +46,7 @@ cat > "$p/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 plutil -lint "$p/Info.plist"
-lipo -verify_arch "$arch" "$p/MacOS/RustPass"
+lipo "$p/MacOS/RustPass" -verify_arch "$arch"
 sips -g pixelWidth "$p/Resources/RustPass.icns"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --strict --verbose=2 "$app"
