@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos-26
             arch: arm64
           - os: macos-15-intel
             arch: x86_64
@@ -27,7 +27,7 @@ jobs:
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
       MACOSX_DEPLOYMENT_TARGET: '13.0'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Check native host
@@ -38,7 +38,7 @@ jobs:
           rustup default stable
           rustc -Vv
           clang -fobjc-arc -fsyntax-only packaging/macos/Finder.m
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: |
             ~/.cargo/registry
@@ -48,7 +48,7 @@ jobs:
           key: native-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: native-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}-
       - name: Regression tests
-        run: cargo test --locked --lib --tests --no-fail-fast
+        run: cargo test --release --locked --lib --tests --no-fail-fast
       - name: Build and verify bundle
         run: bash packaging/macos/build.sh
       - name: Launch test on disposable runner
@@ -59,7 +59,7 @@ jobs:
           open -n -a "$PWD/$app" "$RUNNER_TEMP/Example vault.kdbx"
           sleep 6
           pgrep -x RustPass
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: RustPass-macOS-${{ matrix.arch }}-test
           path: |
