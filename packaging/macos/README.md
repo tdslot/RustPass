@@ -4,7 +4,7 @@ This branch is a packaging experiment for [RustPass #54](https://github.com/laur
 
 ## Build on your own Mac
 
-Use a native terminal with Xcode Command Line Tools, Git and a current stable Rust toolchain installed. The build targets macOS 13 or later. The CI machines run macOS 15. Compatibility with earlier versions remains unverified.
+Use a native terminal with Xcode Command Line Tools, Git and a current stable Rust toolchain installed. The build targets macOS 13 or later. CI targets macOS 15 on Intel and macOS 26 on Apple Silicon. Other versions remain unverified.
 
 ```sh
 git clone --branch macos/bundle-test --single-branch https://github.com/tdslot/RustPass.git RustPass-mac-test
