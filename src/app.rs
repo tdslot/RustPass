@@ -6,6 +6,45 @@ mod projects;
 mod vault_view;
 mod welcome;
 
+#[cfg(rustpass_bundle)]
+mod finder {
+    use std::sync::Mutex;
+    use std::ffi::{CStr, c_char};
+
+    static PENDING: Mutex<Option<String>> = Mutex::new(None);
+    static CONTEXT: Mutex<Option<eframe::egui::Context>> = Mutex::new(None);
+
+    unsafe extern "C" {
+        fn rustpass_install_finder(receive: extern "C" fn(*const c_char) -> bool);
+    }
+
+    extern "C" fn receive(ptr: *const c_char) -> bool {
+        if ptr.is_null() { return false; }
+        // SAFETY: Finder.m passes a live, NUL-terminated fileSystemRepresentation
+        // for the duration of this call. Copy it before returning to AppKit.
+        let Ok(path) = unsafe { CStr::from_ptr(ptr) }.to_str() else { return false };
+        if !std::path::Path::new(path).is_absolute() { return false; }
+        let Ok(mut slot) = PENDING.lock() else { return false };
+        if slot.is_some() { return false; }
+        *slot = Some(path.to_owned());
+        drop(slot);
+        if let Ok(context) = CONTEXT.lock() && let Some(ctx) = context.as_ref() {
+            ctx.request_repaint();
+        }
+        true
+    }
+
+    pub fn install(ctx: &eframe::egui::Context) {
+        *CONTEXT.lock().unwrap() = Some(ctx.clone());
+        // SAFETY: called on the AppKit main thread with a static C callback.
+        unsafe { rustpass_install_finder(receive) };
+    }
+
+    pub fn take() -> Option<String> {
+        PENDING.lock().ok()?.take()
+    }
+}
+
 use crate::autotype::{compile_autotype_sequence, execute_autotype};
 use crate::cli::GuiCliArgs;
 use crate::crypto::kdf::MasterCredentials;
@@ -359,6 +398,8 @@ pub struct RustPassApp {
 impl RustPassApp {
     /// Initializes `RustPassApp`, loading fonts, theme, user settings, and optional CLI startup vault.
     pub fn new(cc: &eframe::CreationContext<'_>, cli_args: GuiCliArgs) -> Self {
+        #[cfg(rustpass_bundle)]
+        finder::install(&cc.egui_ctx);
         configure_fonts(&cc.egui_ctx);
         let mut settings = AppSettings::load();
         if let Some(ref raw_theme) = cli_args.theme
@@ -1926,6 +1967,25 @@ impl eframe::App for RustPassApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        #[cfg(rustpass_bundle)]
+        if let Some(path) = finder::take() {
+            // Never redirect an existing session or reuse typed credentials.
+            if self.sessions.is_empty()
+                && self.welcome_pw.is_empty()
+                && self.welcome_pw_confirm.is_empty()
+                && self.welcome_keyfile_path.is_empty()
+                && self.welcome_db_path.is_empty()
+                && matches!(self.welcome_mode, WelcomeMode::UnlockExisting)
+            {
+                self.welcome_db_path = path;
+                self.welcome_error = None;
+            } else {
+                rfd::MessageDialog::new()
+                    .set_title("RustPass")
+                    .set_description("The current vault or form is in use. Choose Open in RustPass to select another database.")
+                    .show();
+            }
+        }
         self.render_frame(ui);
     }
 }
