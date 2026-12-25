@@ -50,6 +50,8 @@ snap restored
 
 xdotool mousemove --window "$win" 1100 28 click 1
 snap templates
+xdotool mousemove --window "$win" 408 256 click 1
+snap physical
 kill "$pid"
 wait "$pid" || true
 printf '%s\n' disposable-lab-only | target/debug/rustpass --pw-stdin relay-lab.kdbx &
@@ -61,5 +63,14 @@ search node
 snap server
 xdotool mousemove --window "$win" 930 610 click --repeat 9 5
 snap sections
-xdotool key ctrl+e
+xdotool mousemove --window "$win" 1161 585 click 1
 snap editor
+xdotool mousemove --window "$win" 749 562 click --repeat 12 5
+snap editbottom
+pos=$(awk 'tolower($12)=="split" {print int(($7+$9/2)/2),int(($8+$10/2)/2); exit}' "$RUNNER_TEMP/view.tsv")
+if [ -n "$pos" ]; then
+  xdotool mousemove --window "$win" $pos click 1
+  snap split
+  xdotool mousemove --window "$win" 944 ${pos#* } click 1
+  snap expanded
+fi
