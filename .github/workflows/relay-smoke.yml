@@ -1,0 +1,75 @@
+name: Relay v0.3.0 review
+on:
+  push:
+    branches: [ci/relay-v030]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: relay-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    if: github.repository == 'tdslot/RustPass'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb-shape0-dev libxcb-xfixes0-dev libgl1-mesa-dev libgtk-3-dev xvfb openbox x11-utils xauth xdotool imagemagick tesseract-ocr libgl1-mesa-dri keepassxc
+      - name: Build the release sources with default features
+        id: build
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --locked --bins
+      - name: Exercise init and check on a temporary KDBX
+        run: python scripts/relay_smoke.py target/debug/rustpass-cli${{ runner.os == 'Windows' && '.exe' || ' --compose' }}
+      - name: Exchange KDBX 4 files with KeePassXC
+        if: "!cancelled() && runner.os == 'Linux' && steps.build.outcome == 'success'"
+        run: |
+          set -eu
+          cli=target/debug/rustpass-cli
+          db=relay-lab.kdbx
+          pw=disposable-lab-only
+          printf '%s\n%s\n' "$pw" "$pw" | "$cli" db-create -p -t 150 "$db"
+          printf '%s\n' "$pw" | "$cli" mkdir "$db" Servers
+          cargo +stable run --locked --example relay_lab -- create
+          export QT_QPA_PLATFORM=offscreen
+          keepassxc-cli --version
+          xc() { printf '%s\n' "$pw" | keepassxc-cli "$@"; }
+          xc edit -u xc-admin "$db" Servers/Node-01
+          xc add -u xc-user "$db" Servers/XC-created
+          target/debug/examples/relay_lab verify
+          xc show -a UserName "$db" Servers/XC-created | grep -Fx rustpass-user
+          xc show -a UserName "$db" Servers/Node-01 | grep -Fx xc-admin
+          echo PASS KeePassXC reopened RustPass changes
+      - name: Exercise the native desktop with bundled demonstration data
+        if: "!cancelled() && runner.os == 'Linux' && steps.build.outcome == 'success'"
+        run: xvfb-run -a -s "-screen 0 1440x900x24" bash scripts/relay_desktop.sh
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled() && runner.os == 'Linux'"
+        with:
+          name: relay-showcase
+          path: captures/*.png
+          retention-days: 3
+      - name: Run library and CLI tests
+        if: "!cancelled() && steps.build.outcome == 'success'"
+        run: cargo +stable test --locked --lib --bins --tests
