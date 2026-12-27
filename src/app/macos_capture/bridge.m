@@ -207,8 +207,12 @@ static int beginFrame(void *ptr, unsigned w, unsigned h) {
             cover=[[RPCaptureView alloc] initWithFrame:host.bounds];
             cover.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
             cover.wantsLayer=YES;
+            // Attach without an implicit fade, including the first protected frame.
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
             [host addSubview:cover];
             [cover setNeedsDisplay:YES];
+            [CATransaction commit];
         }
         if(!context || context!=CGLGetCurrentContext() || !fbo || !color || !flipFBO || !flipColor || cover.superview!=host) return 0;
         glBindFramebuffer(GL_FRAMEBUFFER,fbo);
@@ -402,6 +406,7 @@ void rp_start(unsigned w, unsigned h) {
 
 int rp_finish(void) {
     @autoreleasepool {
+        const BOOL initialSubmission=!hasSample && !previousCanvas && !resizing;
         BOOL ok=retryFrame;
         if(discardFrame) {
             glDisable(GL_RASTERIZER_DISCARD);
@@ -421,6 +426,8 @@ int rp_finish(void) {
             return -1;
         }
         promoteIfReady();
+        // Follow the first sample promptly instead of waiting for resize settling.
+        if(initialSubmission && hasSample) return 1;
         if(previousCanvas) return 8;
         if(resizing) return 16;
         if(settle>0) { --settle; return settle==0?90:30; }
