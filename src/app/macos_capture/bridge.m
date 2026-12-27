@@ -69,6 +69,26 @@ static double heldSince, readySince;
 static unsigned overlapSamples;
 static BOOL hasSample;
 
+// Keep one unused layer for activation. Never recycle a layer with vault pixels.
+static AVSampleBufferDisplayLayer *standbyVideo;
+
+static AVSampleBufferDisplayLayer *newProtectedVideo(void) {
+    AVSampleBufferDisplayLayer *layer=[AVSampleBufferDisplayLayer layer];
+    layer.preventsCapture=YES;
+    layer.videoGravity=AVLayerVideoGravityResize;
+    return layer;
+}
+
+static void prepareActivation(void) {
+    if (@available(macOS 14.4, *)) {
+        if(!standbyVideo && rpHost && [NSThread isMainThread]) {
+            standbyVideo=newProtectedVideo();
+            // Initialize the renderer without attaching a view or submitting pixels.
+            (void)standbyVideo.sampleBufferRenderer;
+        }
+    }
+}
+
 static BOOL firstFrame(AVSampleBufferDisplayLayer *layer) {
     if (@available(macOS 14.4, *)) return layer && layer.readyForDisplay;
     return NO;
@@ -161,7 +181,7 @@ static void detachSurface(void) {
 void rp_mode(int enabled) {
     settle=3; retryCount=0;
     baseline=!enabled;
-    if(baseline) detachSurface();
+    if(baseline) { detachSurface(); prepareActivation(); }
 }
 
 static int beginFrame(void *ptr, unsigned w, unsigned h) {
@@ -260,9 +280,8 @@ static int beginFrame(void *ptr, unsigned w, unsigned h) {
             canvas.autoresizingMask=NSViewMaxXMargin | (cover.isFlipped?NSViewMaxYMargin:NSViewMinYMargin);
             if(previousCanvas) [cover addSubview:canvas positioned:NSWindowAbove relativeTo:previousCanvas];
             else [cover addSubview:canvas];
-            video=[AVSampleBufferDisplayLayer layer];
-            video.preventsCapture=YES;
-            video.videoGravity=AVLayerVideoGravityResize;
+            video=standbyVideo ?: newProtectedVideo();
+            standbyVideo=nil;
             [canvas.layer addSublayer:video];
         }
         cover.frame=host.bounds;
@@ -377,6 +396,7 @@ void rp_caption_language(int french) {
 
 void rp_attach(void *ptr) {
     rpHost=(__bridge NSView *)ptr;
+    prepareActivation();
 }
 
 // The Glow painter continues through its mesh list after a callback returns.
