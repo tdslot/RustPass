@@ -11,12 +11,17 @@
 static BOOL captionFrench;
 
 @interface RPCaptureView : NSView
+@property(nonatomic) BOOL showCaption;
+@property(nonatomic) double activationDeadline;
+@property(nonatomic) double captionReadySince;
 @end
 @implementation RPCaptureView
 - (NSView *)hitTest:(NSPoint)p { return nil; }
 - (void)drawRect:(NSRect)rect {
     [[NSColor colorWithSRGBRed:.012 green:.094 blue:.08 alpha:1] setFill];
     NSRectFill(self.bounds);
+    // Always paint the opaque shield, even before the protected video is ready.
+    if(!self.showCaption) return;
     CGFloat x=NSMidX(self.bounds), y=NSMidY(self.bounds)+30;
     NSColor *mint=[NSColor colorWithSRGBRed:.28 green:.98 blue:.83 alpha:1];
     [mint setFill];
@@ -68,6 +73,14 @@ static unsigned surfaceW, surfaceH;
 static double heldSince, readySince;
 static unsigned overlapSamples;
 static BOOL hasSample;
+
+// -1: recovery, 0: reset, 1: start settling, 2: wait, 3: reveal caption.
+static int rp_caption_step(double now, double deadline, double since, int ready) {
+    if(ready && since>0 && now-since>=0.035) return 3;
+    if(now>=deadline && !ready) return -1;
+    if(!ready) return 0;
+    return since>0 ? 2 : 1;
+}
 
 static BOOL firstFrame(AVSampleBufferDisplayLayer *layer) {
     if (@available(macOS 14.4, *)) return layer && layer.readyForDisplay;
@@ -205,6 +218,7 @@ static int beginFrame(void *ptr, unsigned w, unsigned h) {
         }
         if(!cover){
             cover=[[RPCaptureView alloc] initWithFrame:host.bounds];
+            cover.activationDeadline=CACurrentMediaTime()+1.0;
             cover.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
             cover.wantsLayer=YES;
             // Attach without an implicit fade, including the first protected frame.
@@ -254,6 +268,7 @@ static int beginFrame(void *ptr, unsigned w, unsigned h) {
                 [video removeFromSuperlayer];
                 [canvas removeFromSuperview];
             }
+            cover.captionReadySince=0;
             surfaceW=outW; surfaceH=outH; surfaceScale=scale; hasSample=NO;
             canvas=[[NSView alloc] initWithFrame:cover.bounds];
             canvas.wantsLayer=YES;
@@ -426,8 +441,19 @@ int rp_finish(void) {
             return -1;
         }
         promoteIfReady();
-        // Follow the first sample promptly instead of waiting for resize settling.
-        if(initialSubmission && hasSample) return 1;
+        // Readiness is asynchronous. Keep the opaque background until the
+        // protected layer has had time to present. Never wait on AppKit.
+        if(!cover.showCaption) {
+            double now=CACurrentMediaTime();
+            int action=rp_caption_step(now,cover.activationDeadline,
+                                       cover.captionReadySince,hasSample && firstFrame(video));
+            if(action<0) { detachSurface(); return -1; }
+            if(action==0) cover.captionReadySince=0;
+            if(action==1) cover.captionReadySince=now;
+            if(action!=3) return initialSubmission ? 1 : 8;
+            cover.showCaption=YES;
+            [cover setNeedsDisplay:YES];
+        }
         if(previousCanvas) return 8;
         if(resizing) return 16;
         if(settle>0) { --settle; return settle==0?90:30; }
