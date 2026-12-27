@@ -126,6 +126,35 @@ static RPFramePlan plan;
 static BOOL discardFrame;
 static BOOL retryFrame;
 
+// Opt-in diagnostics. Count only live resize work, excluding the final
+// transition back to an exact-size surface. Never log frame contents.
+typedef struct {
+    unsigned id, frames, allocs, layers, pools, mismatch, busy, overlap, reads;
+    double peakReadMs, lastFrame, maxGapMs;
+} RPResizeStats;
+static RPResizeStats drag;
+static BOOL traceResize;
+
+static void traceFrame(double now, BOOL live, unsigned w, unsigned h, double scale) {
+    if(live && !traceResize && getenv("RUSTPASS_CAPTURE_STATS")) {
+        drag=(RPResizeStats){.id=drag.id+1};
+        traceResize=YES;
+        fprintf(stderr,"[resize %u] start %ux%u scale=%.1f capacity=%ux%u\n",
+                drag.id,w,h,scale,capW,capH);
+    }
+    if(!traceResize) return;
+    if(!live) {
+        fprintf(stderr,"[resize %u] end %ux%u frames=%u allocs=%u layers=%u pools=%u mismatch=%u busy=%u overlapFrames=%u reads=%u peakRead=%.2fms maxGap=%.2fms\n",
+                drag.id,w,h,drag.frames,drag.allocs,drag.layers,drag.pools,
+                drag.mismatch,drag.busy,drag.overlap,drag.reads,drag.peakReadMs,drag.maxGapMs);
+        traceResize=NO;
+        return;
+    }
+    if(drag.frames) drag.maxGapMs=fmax(drag.maxGapMs,(now-drag.lastFrame)*1000);
+    drag.frames++;
+    drag.lastFrame=now;
+}
+
 static void releaseTargets(void) {
     // Never delete names from a different GL context. A retired context
     // owns its remaining resources until the system destroys it.
@@ -140,6 +169,7 @@ static void releaseTargets(void) {
     W = H = capW = capH = outW = outH = 0;
     hostW = hostH = 0;
     lastScale = resizeUntil = 0;
+    traceResize=NO;
     resizing = needsRetry = NO;
     reads = 0;
     readMs = 0;
@@ -192,6 +222,8 @@ static int beginFrame(void *ptr, unsigned w, unsigned h) {
         if(limit<=0) return 0;
         plan=rp_plan(true,true,resizing,(RPSize){w,h},(RPSize){hw,hh},
                      (RPSize){capW,capH},scale,(uint32_t)limit);
+        traceFrame(start,resizing,w,h,scale);
+        if(traceResize && plan.action==RP_RETRY) drag.mismatch++;
         if(plan.action==RP_RETRY) { retryFrame=YES; return 0; }
         if(plan.action!=RP_SUBMIT) return 0;
         if(!context) {
@@ -221,6 +253,7 @@ static int beginFrame(void *ptr, unsigned w, unsigned h) {
         // Hysteresis avoids per-pixel GL reallocations during a drag.
 
         if(capW!=plan.capacity.width || capH!=plan.capacity.height) {
+            if(traceResize) drag.allocs++;
             capW=plan.capacity.width;
             capH=plan.capacity.height;
             {
@@ -242,6 +275,11 @@ static int beginFrame(void *ptr, unsigned w, unsigned h) {
         outH=plan.surface.height;
         // Never assign a different pixel size to a layer containing an earlier frame.
         if(!video || surfaceW!=outW || surfaceH!=outH || surfaceScale!=scale){
+            if(traceResize) {
+                drag.layers++;
+                fprintf(stderr,"[resize %u] frame=%u view=%ux%u scale=%.1f surface=%ux%u->%ux%u allocs=%u\n",
+                        drag.id,drag.frames,w,h,(double)scale,surfaceW,surfaceH,outW,outH,drag.allocs);
+            }
             // A fast second resize may need the just-presented surface as backing.
             if(previousCanvas && hasSample && firstFrame(video) && readySince>0 &&
                CACurrentMediaTime()-readySince>=0.017 && overlapSamples>=2) {
@@ -297,6 +335,7 @@ static BOOL submit(void) {
                     (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA),
                     (__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey:@{}};
                 if(!(CVPixelBufferPoolCreate(NULL,NULL,(__bridge CFDictionaryRef)spec,&pool)==0)) break;
+                if(traceResize) drag.pools++;
                 poolW=outW; poolH=outH;
             }
             if(!(CVPixelBufferPoolCreatePixelBuffer(NULL,pool,&pb)==0)) break;
@@ -326,7 +365,12 @@ static BOOL submit(void) {
         glPixelStorei(GL_PACK_ROW_LENGTH,prior);
         if(!(glGetError()==GL_NO_ERROR)) break;
         if(getenv("RUSTPASS_CAPTURE_STATS")) {
-            readMs+=(CACurrentMediaTime()-readStart)*1000;
+            double elapsedMs=(CACurrentMediaTime()-readStart)*1000;
+            if(traceResize) {
+                drag.reads++;
+                drag.peakReadMs=fmax(drag.peakReadMs,elapsedMs);
+            }
+            readMs+=elapsedMs;
             if(++reads==120) {
                 fprintf(stderr,"Capture: %ux%u, %zu bytes, mean flip/read %.2f ms (120 frames)\n",
                         outW,outH,stride*outH,readMs/reads);
@@ -419,6 +463,8 @@ int rp_finish(void) {
         glDisable(GL_SCISSOR_TEST);
         glClearColor(.012,.094,.08,1);
         glClear(GL_COLOR_BUFFER_BIT);
+        if(traceResize && needsRetry && !retryFrame) drag.busy++;
+        if(traceResize && previousCanvas) drag.overlap++;
         BOOL waiting=retryFrame || needsRetry;
         if(ok && rp_should_retry(&retryCount,waiting)) return 16;
         if(!ok || waiting) {
