@@ -89,6 +89,7 @@ pub fn show_preferences(
             palette,
             &pages,
             state.page,
+            None,
             |ui, page| {
                 if state.page != page {
                     state.page = page;

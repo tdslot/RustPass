@@ -1820,6 +1820,10 @@ impl DbSettingsModal {
             }
             return false;
         }
+        let browser_heading = self
+            .connections
+            .as_ref()
+            .map(|connections| fill(t.dbs_connection_count, &[&connections.len()]));
         let pages = [
             (VaultPage::General, Icon::Sliders, t.prefs_general),
             (VaultPage::Security, Icon::Shield, t.prefs_security),
@@ -1833,6 +1837,9 @@ impl DbSettingsModal {
                     palette,
                     &pages,
                     self.page,
+                    browser_heading
+                        .as_deref()
+                        .map(|title| (VaultPage::Connections, title)),
                     |ui, page| {
                         self.page = page;
                         ui.set_width((ui.available_width() - 16.0).max(1.0));
@@ -1847,10 +1854,16 @@ impl DbSettingsModal {
                                 RichText::new(t.dbs_kdbx3_sections).color(palette.warning);
                             ui.add(egui::Label::new(warning).wrap());
                         }
-                        self.has_changes(db)
+                        (self.has_changes(db), !self.revoked.is_empty())
                     },
-                    |ui, changed| {
-                        let hint = if changed { t.dbs_pending } else { "" };
+                    |ui, (changed, revoking)| {
+                        let hint = if revoking {
+                            t.dbs_connections_hint
+                        } else if changed {
+                            t.dbs_pending
+                        } else {
+                            ""
+                        };
                         (apply, cancel) = settings_footer(
                             ui,
                             palette,
@@ -1900,14 +1913,14 @@ impl DbSettingsModal {
             ui.label(RichText::new(t.dbs_connections_error).color(palette.warning));
             return;
         };
-        let count = connections.len() - self.revoked.len();
-        ui.label(semibold_text(fill(t.dbs_connection_count, &[&count]), 15.0));
         if connections.is_empty() {
+            ui.label(RichText::new(t.dbs_connections_empty).color(palette.text_muted));
             return;
         }
-        ui.label(RichText::new(t.dbs_connections_hint).color(palette.text_muted));
-        for (id, connection) in connections {
-            card_divider(ui, palette);
+        for (index, (id, connection)) in connections.iter().enumerate() {
+            if index > 0 {
+                card_divider(ui, palette);
+            }
             let pending = self.revoked.contains(id);
             ui.push_id(id, |ui| {
                 let row = egui::vec2(ui.available_width(), 42.0);

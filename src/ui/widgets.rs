@@ -576,6 +576,7 @@ pub(super) fn settings_panes<P: Copy + PartialEq, R>(
     palette: &VaultPalette,
     pages: &[(P, Icon, &str)],
     current: P,
+    heading: Option<(P, &str)>,
     body: impl FnOnce(&mut Ui, P) -> R,
     footer: impl FnOnce(&mut Ui, R),
 ) {
@@ -600,7 +601,11 @@ pub(super) fn settings_panes<P: Copy + PartialEq, R>(
                     }
                 });
         });
-        let (page, _, title) = pages[index];
+        let (page, _, label) = pages[index];
+        let title = match heading {
+            Some((target, title)) if target == page => title,
+            _ => label,
+        };
         ui.allocate_ui_with_layout(vec2(main, height), Layout::top_down(Align::Min), |ui| {
             egui::Frame::NONE
                 .fill(palette.bg_canvas)
