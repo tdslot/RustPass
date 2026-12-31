@@ -8,7 +8,7 @@ its existing local IPC. No HTTP service or network connection is needed.
 Only the packaged popup can request pairing or a retry. It receives status
 labels and, only when connected, the first eight hex digits of the pairing
 ID for comparison with Vault settings. The Firefox hint only suggests a
-display name and does not establish client identity. The extension does not log or persist association secrets.
+display name and does not establish client identity. The extension does not log association secrets.
 With search enabled the popup additionally receives titles, UUIDs and
 sanitized origins. The selected login goes directly from the background
 script to a temporary isolated script after desktop authorization. Page scripts
@@ -20,7 +20,7 @@ server key, authenticates each box, verifies the response nonce against
 the outstanding request, and discards the channel on malformed messages,
 unexpected plaintext, port loss or timeout. Requests are serialized.
 A replacement connection starts a new key exchange. After checking the
-active database hash, the extension rechecks a matching session association.
+active database hash, the extension rechecks the matching association with test-associate before enabling access.
 Only an explicit user action starts a new pairing.
 
 ## Trust assumptions
@@ -32,9 +32,14 @@ channel. A substituted native host or hostile local process impersonating
 the desktop can defeat this trust model. This lab assumes a trusted
 machine, browser profile, native manifest, executable and local IPC path.
 Use only disposable test data. JavaScript cannot guarantee erasure of
-copies in managed memory. Pairing modifies the test vault even though
-the extension does not persist its copy. Repeated pairing can leave
-unused records. No security audit or production readiness is implied.
+copies in managed memory. The extension stores the vault hash and
+an AES-GCM encrypted pairing ID and bearer secret in profile-local IndexedDB.
+The hash is authenticated as additional data. The non-extractable Web Crypto
+key lives alongside the ciphertext. This is no substitute for OS key storage.
+Treat a copied profile or compromised extension as exposure of the pairing.
+No login data, OTPs or search results are saved by this store. Locking or
+disconnecting retains the pairing. Explicit rejection for the same vault
+and ID removes it. Revoke unused associations in RustPass and save the vault. No security audit or production readiness is implied.
 
 ## Search experiment
 

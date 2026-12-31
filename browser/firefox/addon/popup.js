@@ -1,5 +1,6 @@
 "use strict";
 const labels = {
+  storage:["Storage unavailable","Cannot restore the pairing","Check Firefox profile storage, then reconnect. No new pairing was created."],
   missing:["Offline · H1","Firefox cannot find the host","Check the lab host registration and the extension ID."],
   host:["Offline · H2","Native host disconnected","Check that the registered proxy is executable and Firefox can start it."],
   desktop:["Offline · D1","Proxy cannot reach RustPass","Enable browser integration. If another app owns the desktop socket, quit it and restart RustPass."],
@@ -11,9 +12,9 @@ const labels = {
   locked:["Connected · Locked","Open or unlock a test vault","Request the RustPass window, then unlock in the desktop app. This panel updates automatically."],
   requested:["Connected · Locked","Continue in RustPass","If the window stays in the background, select RustPass in the Dock or taskbar."],
   rejected:["Rejected · P1","Vault rejected this pairing","The active vault did not accept the saved pairing. Check the vault file and whether the last save succeeded before pairing again."],
-  unpaired:["Unpaired","Pair a disposable test vault","Approval adds a browser association to the active vault. Use synthetic data only. Choose Pair & fill in RustPass for search and matching logins. Pairing lasts for this browser session."],
+  unpaired:["Unpaired","Pair a disposable test vault","Approval adds a browser association to the active vault. Use synthetic data only. Choose Pair & fill in RustPass for search and matching logins. Pairing is saved in this Firefox profile."],
   approving:["Waiting","Confirm in RustPass","Check the active test vault before approving. You can cancel in the desktop app."],
-  switched:["Vault changed","Different vault selected","Switch back to your paired test vault."],
+  switched:["Vault changed","Different vault selected","Switch back or pair this test vault separately."],
   connected:["Connected","Test vault connected","Checking the active site…"]
 };
 const el = id => document.getElementById(id);
@@ -96,10 +97,11 @@ view.onMessage.addListener(message => {
   showPairingId(state === "connected" ? message.shortId : null);
   document.body.dataset.state = state;
   [el("badge").textContent,el("title").textContent,el("detail").textContent] = labels[state];
+  if (message.sessionOnly) el("badge").textContent = "Connected · Session only";
   el("mark").setAttribute("d", state==="connected" ? "M8 12l3 3 5-6" : "M8 12h8");
   el("unlock").hidden = state !== "locked";
   el("unlock").disabled = false;
-  el("pair").hidden = !["unpaired", "rejected"].includes(state);
+  el("pair").hidden = !["unpaired", "rejected", "switched"].includes(state);
   el("retry").hidden = ["approving","connecting"].includes(state);
 });
 view.onDisconnect.addListener(() => {

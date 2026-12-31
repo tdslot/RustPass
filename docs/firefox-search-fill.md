@@ -38,9 +38,9 @@ Verify the selected UUID, vault, pairing and live document before filling.
 Only target the active top-level document, a visible unambiguous login form
 and a same-origin submission target. Never submit. Discard stale requests
 on navigation, vault change, lock, disconnect or timeout. Do not queue or retry
-fills. No credential in the popup, logs, clipboard or persistent extension
-storage. JavaScript cannot guarantee memory erasure. Only the pre-existing
-association and explicit vault preferences may survive a restart.
+fills. No login password or OTP in the popup, logs, clipboard or persistent extension
+storage. JavaScript cannot guarantee memory erasure. The Firefox profile retains an encrypted pairing credential per vault.
+See the [trust assumptions](../browser/firefox/SECURITY.md).
 
 ## Before production
 

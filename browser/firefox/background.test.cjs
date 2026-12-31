@@ -5,10 +5,19 @@ const fs = require("node:fs");
 const nacl = require("./addon/nacl-fast.js");
 const flush = () => new Promise(resolve=>setImmediate(resolve));
 
-function harness() {
-  let time, callback, onView, onCommand, disconnect, saved, port;
+function profile() {
+  const local=new Map(), desktop=new Map();
+  return {local,desktop,
+    async save(pair){local.set(pair.hash,{...pair})},
+    async load(hash){return local.get(hash)},
+    async remove(hash){local.delete(hash)}
+  };
+}
+
+function harness(store=profile(), initial="a".repeat(64)) {
+  let time, callback, onView, onCommand, disconnect, port;
   const counts = {start:0, pair:0, verify:0};
-  const h = {hash:"a".repeat(64), states:[], commands:[], requests:[], counts};
+  const h = {hash:initial, states:[], commands:[], requests:[], counts};
   const event = fn=>({addListener:fn});
   const runtime = {
     id:"test", getURL:x=>x, onConnect:event(fn=>onView=fn),
@@ -27,16 +36,17 @@ function harness() {
       if(action==="associate"){
         counts.pair++;
         assert.equal(args.rustPassBrowser,"firefox");
-        saved=args.key;
+        store.desktop.set(h.hash,args.key);
         return {...ok,id:"1".repeat(32)};
       }
       assert.equal(action,"test-associate");
       counts.verify++;
       if(h.verifyReply) return h.verifyReply({...ok,id:args.id});
-      return {...ok,id:args.id,success:String(saved===args.key && !h.revoked)};
+      return {...ok,id:args.id,success:String(store.desktop.get(h.hash)===args.key && !h.revoked)};
     }
   });
   vm.runInNewContext(fs.readFileSync(__dirname+"/addon/background.js","utf8"),{
+    createPairingStore:()=>store,indexedDB:{},crypto,
     nacl,btoa,browser:{runtime},rustPassChannel,clearTimeout(){},selections:new Map(),listFor:async()=>{},
     setTimeout(fn,ms){callback=fn;time=ms}
   });
@@ -112,6 +122,7 @@ test("native timeout and disconnect during approval discard late replies",async(
   const wait=[];
   const rustPassChannel=(_,exchange)=>({async start(){},close(){},call:action=>exchange({action})});
   vm.runInNewContext(fs.readFileSync(__dirname+"/addon/background.js","utf8"),{
+    createPairingStore:()=>profile(),indexedDB:{},crypto,
     nacl,btoa,browser:{runtime},rustPassChannel,clearTimeout(){},selections:new Map(),listFor:async()=>{},
     setTimeout(fn,ms){if(ms===8000||ms===90000)timeout=fn;else wait.push(fn)}
   });
@@ -217,4 +228,77 @@ test("only verified connections expose a short display ID to the popup",async()=
   }
   disconnect();
   assert.equal(elements["pairing-id"].hidden,true);
+});
+
+test("restart waits for unlock and verifies the same pairing without new approval",async()=>{
+  const store=profile();
+  const first=harness(store);
+  first.open(); await flush();
+  await first.command("pair");
+  assert.equal(store.local.size,1);
+  const next=harness(store,null);
+  next.open(); await flush();
+  assert.equal(next.state(),"locked");
+  assert.equal(next.counts.verify,0);
+  next.hash=first.hash;
+  await next.tick();
+  assert.equal(next.state(),"connected");
+  assert.equal(next.counts.pair,0);
+  assert.equal(next.counts.verify,1);
+  assert.deepEqual({...next.states.at(-1)},{state:"connected",shortId:"11111111"});
+  next.revoked=true;
+  await next.tick();
+  assert.equal(next.state(),"rejected");
+  assert.equal(store.local.size,0);
+  const last=harness(store);
+  last.open(); await flush();
+  assert.equal(last.state(),"unpaired");
+  assert.equal(last.counts.pair,0);
+});
+
+test("profile keeps vault associations separate and preserves them on interrupted checks",async()=>{
+  const store=profile(), h=harness(store);
+  h.open(); await flush(); await h.command("pair");
+  const original=h.hash;
+  h.hash="b".repeat(64);
+  await h.tick();
+  assert.equal(h.state(),"switched");
+  assert.equal(h.counts.verify,1);
+  await h.command("pair");
+  assert.equal(h.state(),"connected");
+  assert.equal(store.local.size,2);
+  h.hash=original;
+  await h.tick();
+  assert.equal(h.state(),"connected");
+  const next=harness(store);
+  next.verifyReply=r=>({...r,id:"0".repeat(32),success:"false"});
+  next.open(); await flush();
+  assert.equal(next.state(),"invalid");
+  assert.equal(store.local.size,2);
+  next.verifyReply=undefined;
+  await next.tick();
+  assert.equal(next.state(),"connected");
+  next.revoked=true;
+  await next.tick();
+  assert.equal(store.local.size,1);
+  assert(!store.local.has(original));
+});
+
+test("storage errors never trigger a new pairing and failed saves are retried",async()=>{
+  const store=profile(), save=store.save, load=store.load;
+  store.load=async()=>{throw Error("unavailable")};
+  const h=harness(store);
+  h.open(); await flush();
+  assert.equal(h.state(),"storage");
+  assert.equal(h.counts.pair,0);
+  store.load=load;
+  await h.tick();
+  store.save=async()=>{throw Error("full")};
+  await h.command("pair");
+  assert.equal(h.states.at(-1).sessionOnly,true);
+  store.save=save;
+  await h.tick();
+  assert.equal(h.states.at(-1).sessionOnly,undefined);
+  assert.equal(store.local.size,1);
+  assert.equal(h.counts.pair,1);
 });

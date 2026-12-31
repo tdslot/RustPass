@@ -31,15 +31,28 @@ Read SECURITY.md before pairing.
    Existing search-enabled pairings can use **Fill & remember** at the first
    exact match. Revoke or adjust grants in Vault settings → Browsers.
    Pairing adds an association to the vault. Save the test vault before
-   closing the GUI. The browser keeps its side in memory only.
+   closing the GUI. Version 0.5.0 stores a verified pairing in the Firefox
+   profile per vault. After upgrading from a memory-only version, pair once
+   and save. Check the short ID before revoking obsolete associations.
 5. Lock the vault. Click **Unlock in RustPass** in the popup. The OS may only highlight the desktop icon. Unlock in RustPass. Quit and restart the GUI using the same
    configuration, reopen that same test vault and check the popup again.
    Expect Connected to return without a page reload or a new pairing.
    Repeat after sleep. Polling runs every five seconds while healthy.
    Failure retries start at one second and double to a maximum of 30 seconds.
    Opening the popup requests an immediate check.
-6. Firefox restart or extension reload loses the browser pairing. The vault
-   record remains. Remove the temporary extension via about:debugging.
+6. Note the pairing ID. Click Reload in about:debugging. With the same
+   unlocked vault, expect Connected with the same ID and association count.
+   A Session only warning means storage failed. Wait for a successful retry.
+7. A normal installation in the same profile can restore after Firefox quits.
+   Firefox removes temporary extensions at shutdown. For restart tests only,
+   use a disposable profile. Before quitting, set both
+   `extensions.webextensions.keepStorageOnUninstall` and
+   `extensions.webextensions.keepUuidOnUninstall` to true in about:config.
+   Load the same manifest again after restart and check the ID. These
+   preferences retain removed extensions' data across the profile. Delete
+   the test profile after testing. See [Mozilla's test guide](https://extensionworkshop.com/documentation/develop/testing-persistent-and-restart-features/).
+8. Revoke the test pairing in Vault settings and save. Verify the popup
+   loses access. Remove the temporary extension via about:debugging.
    For cleanup remove only the lab manifest printed by the installer.
    The KeePassXC host is independent.
 
@@ -71,6 +84,9 @@ Run Node 22+ from this directory. Set RP_BIN to the absolute directory
 containing the RustPass CLI and proxy to include the standalone transport test.
 
     node --test background.test.cjs search.test.cjs
+    test_deps=$(mktemp -d)
+    npm install --ignore-scripts --prefix "$test_deps" fake-indexeddb@6.2.9
+    NODE_PATH="$test_deps/node_modules" node --test pairings.test.cjs
     env RP_BIN=/absolute/path/to/target/debug node --test proxy.test.cjs
 
 The standalone proxy test uses a new local key-file vault. It checks wire

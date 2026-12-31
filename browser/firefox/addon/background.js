@@ -2,11 +2,13 @@
 
 const host = "org.rustpass.firefox_lab";
 const views = new Set();
+const pairingStore = createPairingStore(globalThis.indexedDB, crypto);
+let unsaved = false;
 let connection, pairing, timer, retry = 1000, state = "connecting";
 let currentHash, rejectedHash;
 function popupStatus() {
   return state === "connected" && pairing
-    ? {state, shortId: pairing.id.slice(0, 8)}
+    ? {state, shortId: pairing.id.slice(0, 8), ...(unsaved ? {sessionOnly:true} : {})}
     : state;
 }
 function update(next) {
@@ -73,6 +75,7 @@ async function poll(pair, triggerUnlock = false) {
     if (fresh) await c.channel.start();
     stage = "invalid";
     const result = await c.channel.call("get-databasehash", {triggerUnlock});
+    if (c !== connection) return;
     if (result.error === "Database not opened" && result.errorCode === "1") {
       currentHash = undefined;
       update(triggerUnlock ? "requested" : "locked");
@@ -82,22 +85,41 @@ async function poll(pair, triggerUnlock = false) {
     if (result.success !== "true" || typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash))
       throw new Error("Invalid vault");
     currentHash = hash;
-    if (pair && requestedHash === hash && !pairing) {
+    // Do not read any pairing while locked. A changed vault cannot inherit
+    // a previous vault's permissions or any of its search results.
+    if (pairing?.hash !== hash) {
+      if (pairing) update("switched");
+      let restored;
+      try { restored = await pairingStore.load(hash); }
+      catch {
+        if (c === connection) update("storage");
+        return;
+      }
+      if (c !== connection) return;
+      if (restored) {
+        pairing = restored;
+        unsaved = false;
+      }
+    }
+    if (pair && requestedHash === hash && pairing?.hash !== hash) {
       update("approving");
       const key = btoa(String.fromCharCode(...nacl.randomBytes(32)));
       const r = await c.channel.call("associate", {key, rustPassBrowser:"firefox"});
+      if (c !== connection) return;
       if (r.success !== "true" || r.hash !== hash || typeof r.id !== "string" || !/^[a-f0-9]{32}$/.test(r.id)) {
         update("unpaired");
         return;
       }
       rejectedHash = undefined;
       pairing = {hash, id:r.id, key};
+      unsaved = true;
     }
     if (!pairing) update(rejectedHash === hash ? "rejected" : "unpaired");
     else if (pairing.hash !== hash) update("switched");
     else {
       const {id,key} = pairing;
       const r = await c.channel.call("test-associate", {id,key});
+      if (c !== connection) return;
       // The active vault can change or close between these two requests.
       // Only an explicit negative reply for this vault and ID revokes the key.
       if (r.error === "Database not opened" && r.errorCode === "1") {
@@ -113,8 +135,16 @@ async function poll(pair, triggerUnlock = false) {
       } else if (r.success === "false") {
         rejectedHash = hash;
         pairing = undefined;
+        unsaved = false;
         update("rejected");
+        try { await pairingStore.remove(hash); }
+        catch { if (c === connection) update("storage"); }
       } else {
+        if (unsaved) {
+          try { await pairingStore.save(pairing); unsaved = false; }
+          catch { /* Keep this session usable and retry after the next check. */ }
+          if (c !== connection) return;
+        }
         update("connected");
         for (const view of views) await listFor(view,c,pairing);
       }
@@ -147,7 +177,7 @@ browser.runtime.onConnect.addListener(view => {
       if (connection.busy) view.postMessage("locked");
       else poll(false, true);
     }
-    if (cmd === "pair" && ["unpaired", "rejected"].includes(state)) poll(true);
+    if (cmd === "pair" && ["unpaired", "rejected", "switched"].includes(state)) poll(true);
     if (cmd === "retry" && !connection?.busy) {
       if (connection) drop(connection);
       update("connecting");
