@@ -1,6 +1,7 @@
 //! Live KeePassXC-Browser IPC server hosted inside the `rustpass` desktop GUI, with explicit
 //! user authorization popups for extension association, credential access, and login saving.
 
+mod search;
 use super::RustPassApp;
 use crate::i18n::{fill, texts};
 use crate::model::{Entry, ProtectedString};
@@ -12,7 +13,7 @@ use crate::proxy::ipc::{IpcBindError, IpcEndpoint, IpcServer, read_ipc_json, wri
 use crate::proxy::{
     BrowserChannel, database_hash, decode_association_key, entry_origin_decision,
     find_matching_browser_entries, normalize_origin, remember_entry_origin,
-    request_has_valid_vault_association, save_vault_association, verify_vault_association,
+    request_has_valid_vault_association, save_browser_pairing, verify_vault_association,
 };
 use crate::totp::TotpConfig;
 use crate::ui::vectors::{Icon, draw_icon};
@@ -66,10 +67,16 @@ fn pairing_suggestion(db: &crate::model::Database, request: &Value) -> (String, 
 }
 
 enum ActiveBrowserPrompt {
+    FillOnce {
+        review: Box<search::Review>,
+        reply_tx: mpsc::SyncSender<Value>,
+    },
     Associate {
         id: String,
         id_key: [u8; 32],
         name_buf: String,
+        allow_search: Option<bool>,
+        vault_hash: String,
         reply_tx: mpsc::SyncSender<Value>,
     },
     ApproveLogins {
@@ -197,6 +204,7 @@ impl BrowserServerState {
 fn reply_rejected(prompt: ActiveBrowserPrompt) {
     let reply_tx = match prompt {
         ActiveBrowserPrompt::Associate { reply_tx, .. }
+        | ActiveBrowserPrompt::FillOnce { reply_tx, .. }
         | ActiveBrowserPrompt::ApproveLogins { reply_tx, .. }
         | ActiveBrowserPrompt::SaveLogin { reply_tx, .. }
         | ActiveBrowserPrompt::PasskeyRegister { reply_tx, .. }
@@ -313,9 +321,13 @@ impl RustPassApp {
                 match decode_association_key(key_b64) {
                     Ok(id_key) => {
                         let (id, name_buf) = pairing_suggestion(db, &req.inner);
+                        let vault_hash = database_hash(db);
                         self.browser
                             .prompts
                             .push_back(ActiveBrowserPrompt::Associate {
+                                vault_hash,
+                                allow_search: (req.inner["rustPassBrowser"] == "firefox")
+                                    .then_some(false),
                                 id_key,
                                 id,
                                 name_buf,
@@ -331,6 +343,37 @@ impl RustPassApp {
                             "errorCode": "1",
                         }));
                     }
+                }
+            }
+            "get-database-entries" | "get-logins"
+                if action == "get-database-entries"
+                    || req.inner["url"]
+                        .as_str()
+                        .is_some_and(|url| url.starts_with(search::PREFIX)) =>
+            {
+                let denied = json!({"error":"Search or fill not permitted","errorCode":"8"});
+                let Some(db) = self.active_session().and_then(|s| s.db.as_ref()) else {
+                    let _ = req.reply_tx.send(denied);
+                    return;
+                };
+                let Some(scope) = search::Scope::parse(db, &req.inner) else {
+                    let _ = req.reply_tx.send(denied);
+                    return;
+                };
+                if action == "get-database-entries" {
+                    let _ = req.reply_tx.send(scope.list(db));
+                } else if let Some(review) = scope.select(db, &req.inner) {
+                    self.browser
+                        .prompts
+                        .push_back(ActiveBrowserPrompt::FillOnce {
+                            review: Box::new(review),
+                            reply_tx: req.reply_tx,
+                        });
+                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                        egui::UserAttentionType::Informational,
+                    ));
+                } else {
+                    let _ = req.reply_tx.send(denied);
                 }
             }
             "get-logins" => {
@@ -647,7 +690,66 @@ impl RustPassApp {
         let palette = self.palette;
 
         match &mut prompt {
-            ActiveBrowserPrompt::Associate { name_buf, .. } => {
+            ActiveBrowserPrompt::FillOnce { review, reply_tx } => {
+                let now = std::time::Instant::now();
+                if now >= review.deadline {
+                    reply_rejected(prompt);
+                    return;
+                }
+                ctx.request_repaint_after(review.deadline - now);
+                let mut allow = false;
+                let mut deny = false;
+                let (_, dismissed) = modal_dialog(
+                    ctx,
+                    "browser_fill_once",
+                    t.browser_access_title,
+                    480.0,
+                    &palette,
+                    |ui| {
+                        ui.add(egui::Label::new(RichText::new(&review.title).strong()).truncate());
+                        ui.label(t.browser_saved_site);
+                        ui.add(egui::Label::new(RichText::new(&review.saved).monospace()).wrap());
+                        ui.label(t.browser_current_site);
+                        ui.add(egui::Label::new(RichText::new(review.target()).monospace()).wrap());
+                        if review.saved != review.target() {
+                            ui.label(RichText::new(t.browser_mismatch).color(palette.warning));
+                        }
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            deny = ui.add(secondary_button(t.browser_deny, &palette)).clicked();
+                            allow = ui
+                                .add(primary_button(t.browser_fill_once, &palette))
+                                .clicked();
+                        });
+                    },
+                );
+                if deny || dismissed {
+                    reply_rejected(prompt);
+                } else if allow {
+                    let result = self
+                        .active_session()
+                        .and_then(|s| s.db.as_ref())
+                        .and_then(|db| review.approve(db))
+                        .unwrap_or_else(|| json!({"error":"Selection expired","errorCode":"7"}));
+                    let _ = reply_tx.send(result);
+                } else {
+                    self.browser.prompts.push_front(prompt);
+                }
+            }
+            ActiveBrowserPrompt::Associate {
+                name_buf,
+                allow_search,
+                vault_hash,
+                ..
+            } => {
+                if !self
+                    .active_session()
+                    .and_then(|s| s.db.as_ref())
+                    .is_some_and(|db| database_hash(db) == *vault_hash)
+                {
+                    reply_rejected(prompt);
+                    return;
+                }
                 let mut allow = false;
                 let mut deny = false;
                 let ((), dismissed) = modal_dialog(
@@ -669,6 +771,10 @@ impl RustPassApp {
                         ui.add_space(10.0);
                         ui.label(RichText::new(t.browser_assoc_name).color(palette.text_muted));
                         ui.add(egui::TextEdit::singleline(name_buf).desired_width(f32::INFINITY));
+                        if let Some(enabled) = allow_search {
+                            ui.add_space(10.0);
+                            ui.checkbox(enabled, t.browser_search_grant);
+                        }
                         ui.add_space(14.0);
                         ui.horizontal(|ui| {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -683,10 +789,18 @@ impl RustPassApp {
                         id,
                         id_key,
                         name_buf,
+                        allow_search,
                         reply_tx,
+                        ..
                     } = prompt
                     {
-                        self.complete_browser_associate(id, id_key, name_buf, reply_tx);
+                        self.complete_browser_associate(
+                            id,
+                            id_key,
+                            name_buf,
+                            allow_search.unwrap_or(false),
+                            reply_tx,
+                        );
                     }
                 } else if deny || dismissed {
                     reply_rejected(prompt);
@@ -953,6 +1067,7 @@ impl RustPassApp {
         id: String,
         id_key: [u8; 32],
         name: String,
+        allow_search: bool,
         reply_tx: mpsc::SyncSender<Value>,
     ) {
         let auto_save = self.settings.auto_save_on_change;
@@ -965,7 +1080,7 @@ impl RustPassApp {
             } else {
                 name.trim().to_string()
             };
-            save_vault_association(db, &id, &clean_name, &id_key);
+            save_browser_pairing(db, &id, &clean_name, &id_key, allow_search);
             let hash = database_hash(db);
             sess.mark_dirty();
             should_autosave = auto_save && sess.path.is_some();
@@ -1194,7 +1309,7 @@ mod tests {
         let (id, name) = pairing_suggestion(&db, &request);
         assert_eq!(id.len(), 32);
         assert_eq!(name, format!("Firefox Browser · {}", &id[..8]));
-        save_vault_association(&mut db, &id, &name, &[1; 32]);
+        crate::proxy::save_vault_association(&mut db, &id, &name, &[1; 32]);
         let (next, next_name) = pairing_suggestion(&db, &request);
         assert_ne!(name, next_name);
         assert_ne!(&id[..8], &next[..8]);
@@ -1219,6 +1334,65 @@ mod tests {
                     .to_string(),
             )
         }
+    }
+
+    #[test]
+    fn firefox_search_denial_releases_no_credentials_even_for_matching_site() {
+        let ctx = egui::Context::default();
+        let mut app = RustPassApp::new_for_test(
+            &ctx,
+            GuiCliArgs {
+                showcase: true,
+                ..Default::default()
+            },
+        );
+        let db = app.active_session_mut().unwrap().db.as_mut().unwrap();
+        let mut login = Entry::new("Orbit");
+        login.url = "http://127.0.0.1:8787/".into();
+        login.username = "test".into();
+        login.password = "synthetic".into();
+        let id = login.uuid;
+        db.root.entries.push(login);
+        save_browser_pairing(db, "lab", "Firefox", &[1; 32], true);
+        let key = base64::engine::general_purpose::STANDARD.encode([1; 32]);
+        let mut inner = json!({"action":"get-database-entries","submitUrl":"http://127.0.0.1:8787",
+            "keys":[{"id":"lab","key":key}],"hash":database_hash(db)});
+        let (reply_tx, rx) = mpsc::sync_channel(1);
+        app.handle_decrypted_browser_request(
+            IncomingBrowserRequest {
+                inner: inner.clone(),
+                reply_tx,
+            },
+            &ctx,
+        );
+        let listed = rx.try_recv().unwrap();
+        assert!(
+            listed["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["uuid"] == id.to_string())
+        );
+        inner["action"] = json!("get-logins");
+        inner["url"] = json!(format!("keepassxc://by-uuid/{id}"));
+        inner["title"] = json!("Orbit");
+        inner["savedOrigin"] = inner["submitUrl"].clone();
+        let (reply_tx, rx) = mpsc::sync_channel(1);
+        app.handle_decrypted_browser_request(IncomingBrowserRequest { inner, reply_tx }, &ctx);
+        assert!(rx.try_recv().is_err());
+        for &lang in Language::ALL {
+            app.settings.language = lang;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                app.render_browser_prompt_modal(ui.ctx())
+            });
+            output.textures_delta.clear();
+        }
+        let prompt = app.browser.prompts.pop_front().unwrap();
+        assert!(matches!(prompt, ActiveBrowserPrompt::FillOnce { .. }));
+        reply_rejected(prompt);
+        let denied = rx.try_recv().unwrap();
+        assert_eq!(denied["errorCode"], "7");
+        assert!(denied.get("entries").is_none());
     }
 
     #[test]
@@ -1387,12 +1561,21 @@ mod tests {
                     out.textures_delta.clear();
                 }
                 match app.browser.prompts.pop_front().unwrap() {
+                    ActiveBrowserPrompt::FillOnce { .. } => panic!("unexpected UUID request"),
                     ActiveBrowserPrompt::Associate {
                         id,
                         id_key,
                         name_buf,
+                        allow_search,
                         reply_tx,
-                    } => app.complete_browser_associate(id, id_key, name_buf, reply_tx),
+                        ..
+                    } => app.complete_browser_associate(
+                        id,
+                        id_key,
+                        name_buf,
+                        allow_search.unwrap_or(false),
+                        reply_tx,
+                    ),
                     ActiveBrowserPrompt::ApproveLogins {
                         origin,
                         candidates,

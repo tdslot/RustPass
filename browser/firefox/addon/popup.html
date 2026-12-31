@@ -10,6 +10,13 @@
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6z"/><path id="mark" d="M8 12h8"/></svg>
   <h1 id="title">Connecting to RustPass…</h1>
   <p id="detail">Checking the local desktop connection.</p>
+  <section id="search" hidden>
+    <div id="site"></div>
+    <input id="query" type="search" placeholder="Search test vault" aria-label="Search test vault" autocomplete="off" spellcheck="false">
+    <div id="matches"></div>
+    <div id="results"></div>
+  </section>
+  <p id="notice" hidden></p>
   <div id="pairing-id" hidden></div>
   <button id="unlock" hidden>Unlock in RustPass</button>
   <button id="pair" hidden>Pair test vault</button>

@@ -37,7 +37,7 @@ function harness() {
     }
   });
   vm.runInNewContext(fs.readFileSync(__dirname+"/addon/background.js","utf8"),{
-    nacl,btoa,browser:{runtime},rustPassChannel,clearTimeout(){},
+    nacl,btoa,browser:{runtime},rustPassChannel,clearTimeout(){},selections:new Map(),listFor:async()=>{},
     setTimeout(fn,ms){callback=fn;time=ms}
   });
   h.open=(url="popup.html")=>onView({name:"status",sender:{id:"test",url},disconnect(){h.denied=true},
@@ -112,7 +112,7 @@ test("native timeout and disconnect during approval discard late replies",async(
   const wait=[];
   const rustPassChannel=(_,exchange)=>({async start(){},close(){},call:action=>exchange({action})});
   vm.runInNewContext(fs.readFileSync(__dirname+"/addon/background.js","utf8"),{
-    nacl,btoa,browser:{runtime},rustPassChannel,clearTimeout(){},
+    nacl,btoa,browser:{runtime},rustPassChannel,clearTimeout(){},selections:new Map(),listFor:async()=>{},
     setTimeout(fn,ms){if(ms===8000||ms===90000)timeout=fn;else wait.push(fn)}
   });
   onView({name:"status",sender:{id:"test",url:"popup.html"},onDisconnect:event(()=>{}),

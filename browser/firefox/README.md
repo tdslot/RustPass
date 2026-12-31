@@ -1,10 +1,8 @@
-# RustPass Browser • Firefox connection lab (#94)
+# RustPass Browser · Firefox search lab (#94)
 
-This first slice tests the desktop connection only. Use a disposable Firefox
-profile and an empty test vault. Never use a real vault in this lab.
-The popup has no tab or website access and does not request entries.
-The previous design preview is separate. Search, inline suggestions,
-passkeys and filling are outside this build.
+Fork experiment. Use a temporary Firefox profile and a disposable vault
+with synthetic data only. Disable competing password fillers for this test.
+Read SECURITY.md before pairing.
 
 ## Try on macOS or Linux
 
@@ -16,7 +14,7 @@ passkeys and filling are outside this build.
        set lab (mktemp -d)
        ./target/debug/rustpass --config "$lab/settings.json"
 
-2. Create and save an empty disposable vault. Enable browser integration in
+2. Create and save a disposable test vault. Enable browser integration in
    Preferences → Security. Verify that the GUI is listening. Do not use
    the built-in KeePassXC manifest installer for this lab.
 3. From the unpacked firefox directory, register the separate host once.
@@ -28,7 +26,9 @@ passkeys and filling are outside this build.
    refuses to overwrite existing files. Keep the executable at this path.
 4. Open Firefox → about:debugging#/runtime/this-firefox → Load Temporary
    Add-on → select addon/manifest.json. Open the toolbar popup. Click
-   **Pair test vault** once and approve in the RustPass desktop window.
+   **Pair test vault** once and check the search permission before approving in the RustPass desktop window.
+   This permission is off by default. Existing pairings need to be replaced
+   to grant it. Revoke unwanted associations in Vault settings → Browsers.
    Pairing adds an association to the vault. Save the test vault before
    closing the GUI. The browser keeps its side in memory only.
 5. Lock the vault. Click **Unlock in RustPass** in the popup. The OS may only highlight the desktop icon. Unlock in RustPass. Quit and restart the GUI using the same
@@ -36,19 +36,40 @@ passkeys and filling are outside this build.
    Expect Connected to return without a page reload or a new pairing.
    Repeat after sleep. Polling runs every five seconds while healthy.
    Failure retries start at one second and double to a maximum of 30 seconds.
-   Opening the popup requests an immediate check. No login suggestion
-   refresh is implemented yet.
+   Opening the popup requests an immediate check.
 6. Firefox restart or extension reload loses the browser pairing. The vault
    record remains. Remove the temporary extension via about:debugging.
    For cleanup remove only the lab manifest printed by the installer.
    The KeePassXC host is independent.
+
+## Search and fill test
+
+From the repository root run the following in a second terminal.
+
+    python3 -m http.server 8787 --bind 127.0.0.1 --directory browser/firefox/demo
+
+Create an Orbit test entry with URL http://127.0.0.1:8787/, a synthetic
+email and a dummy password. Add another entry named Lab ESXi with URL
+https://other.example/. Save. Open http://127.0.0.1:8787/ and click the
+toolbar icon. Expect Orbit first. Select Fill and approve once in the
+desktop. The popup can close when focus moves. Check the two fields.
+Clear the form. Search for ESXi, choose Review, compare both origins and
+deny. The fields must stay empty. Repeat and navigate away before approval.
+Stop the local server with Ctrl+C.
+
+Only regular HTTPS sites and loopback HTTP are supported. Select one login
+per click. No auto-submit, inline menu or iframe support. The test form
+blocks submission. An enabled pairing can list eligible titles, UUIDs
+and origins while unlocked. Reopen the popup to refresh after edits.
+Listings over 480 KiB are rejected, narrow search terms to see past the
+first 50 results in supported vaults.
 
 ## Checks
 
 Run Node 22+ from this directory. Set RP_BIN to the absolute directory
 containing the RustPass CLI and proxy to include the standalone transport test.
 
-    node --test background.test.cjs
+    node --test background.test.cjs search.test.cjs
     env RP_BIN=/absolute/path/to/target/debug node --test proxy.test.cjs
 
 The standalone proxy test uses a new local key-file vault. It checks wire
@@ -57,7 +78,9 @@ desktop lifecycle transitions. Neither replaces a live Firefox GUI test.
 
 The Firefox-only Manifest V2 persistent background page keeps the port
 and session state alive when the popup closes. No storage permissions,
-remote scripts, content scripts or external messaging listeners.
+remote scripts, persistent content scripts or external messaging listeners.
+The activeTab and scripting permissions allow temporary top-frame access
+after opening the toolbar popup.
 The manifest allows only the lab extension ID at the native host.
 Vendored addon/nacl-fast.js and addon/LICENSE come from tweetnacl 1.0.3
 (unmodified npm package). See SECURITY.md for limits.

@@ -11,6 +11,7 @@ function popupStatus() {
 }
 function update(next) {
   state = next;
+  if (next !== "connected") selections.clear();
   for (const view of views) {
     try { view.postMessage(popupStatus()); } catch { views.delete(view); }
   }
@@ -35,7 +36,7 @@ function connect() {
   const c = {port};
   c.channel = rustPassChannel(nacl, request => new Promise((resolve, reject) => {
     if (c !== connection || c.reject) return reject(new Error("Invalid session"));
-    const deadline = setTimeout(() => drop(c, "timeout"), request.action === "associate" ? 90000 : 8000);
+    const deadline = setTimeout(() => drop(c, "timeout"), ["associate","get-logins"].includes(request.action) ? 90000 : 8000);
     function finish(fn, value) {
       clearTimeout(deadline);
       c.resolve = c.reject = undefined;
@@ -115,6 +116,7 @@ async function poll(pair, triggerUnlock = false) {
         update("rejected");
       } else {
         update("connected");
+        for (const view of views) await listFor(view,c,pairing);
       }
     }
   } catch {
@@ -136,10 +138,11 @@ browser.runtime.onConnect.addListener(view => {
     return;
   }
   views.add(view);
-  view.onDisconnect.addListener(() => views.delete(view));
+  view.onDisconnect.addListener(() => { views.delete(view); selections.delete(view); });
   view.onMessage.addListener(cmd => {
     // Only a deliberate popup action may request desktop attention.
     // Never carry that intent over a reconnect or a scheduled status check.
+    if (cmd?.fill) { void fillSelection(view,cmd.fill); return; }
     if (cmd === "unlock" && state === "locked" && connection) {
       if (connection.busy) view.postMessage("locked");
       else poll(false, true);

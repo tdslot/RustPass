@@ -9,6 +9,10 @@ Only the packaged popup can request pairing or a retry. It receives status
 labels and, only when connected, the first eight hex digits of the pairing
 ID for comparison with Vault settings. The Firefox hint only suggests a
 display name and does not establish client identity. The extension does not log or persist association secrets.
+With search enabled the popup additionally receives titles, UUIDs and
+sanitized origins. The selected login goes directly from the background
+script to a temporary isolated script after desktop approval. Page scripts
+can read filled fields. Never submit real credentials.
 
 Only the ephemeral public key exchange uses plaintext. The client uses
 TweetNaCl box with RustPass framing. It checks the exchange nonce and
@@ -32,16 +36,17 @@ copies in managed memory. Pairing modifies the test vault even though
 the extension does not persist its copy. Repeated pairing can leave
 unused records. No security audit or production readiness is implied.
 
-## Proposed gate before enabling search or fill
+## Search experiment
 
-Agree on desktop identity assurance, local IPC access controls, pairing
-revocation, expiry and association storage before testing with real secrets.
-Keep listing disabled by default and explicitly authorized per vault.
-Return only the necessary title, opaque ID and sanitized address. Avoid
-URL query strings, fragments and embedded credentials. Keep search results
-out of page scripts. Bind requests to the active document, origin and vault.
-Invalidate on navigation, lock, vault switch, disconnect and timeout.
-Never replay a fill after reconnect. Require desktop approval for UUID
-requests, showing both the saved and current addresses. Deny missing URLs
-by default. Never remember a mismatched approval. Cancel must release no
-credentials. These are design proposals, not implemented server changes.
+See [the fork design](../../docs/firefox-search-fill.md). The new listing
+and UUID route require the per-pairing grant. This grant is independent of
+the legacy browser integration. Existing get-logins URL matching and its
+remembered permissions are unchanged. The client reports the target origin.
+A modified client can lie. Compare both addresses before every approval.
+The display name, browser hint and short ID are not identity proofs.
+
+The add-on never retries a fill. A closed popup may have an outstanding
+one-time request because desktop approval normally dismisses the popup.
+Deny in RustPass to cancel. The form script checks a per-document marker,
+the address and visible fields. These checks do not make a hostile page
+safe. Host authentication and maintainer review remain outstanding.

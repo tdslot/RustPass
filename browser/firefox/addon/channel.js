@@ -2,12 +2,17 @@
 
 // The desktop proxy frames each box as base64(nonce || box).
 function rustPassChannel(nacl, exchange) {
-  const encode = bytes => btoa(String.fromCharCode(...bytes));
+  function encode(bytes) {
+    let binary = "";
+    for (let i=0; i<bytes.length; i+=8192)
+      binary += String.fromCharCode(...bytes.subarray(i,i+8192));
+    return btoa(binary);
+  }
   function check(condition) {
     if (!condition) throw new Error("Invalid RustPass response");
   }
-  function decode(s) {
-    check(typeof s === "string" && s.length <= 8192);
+  function decode(s, max = 8192) {
+    check(typeof s === "string" && s.length <= max);
     const bytes = Uint8Array.from(atob(s), c => c.charCodeAt(0));
     check(encode(bytes) === s);
     return bytes;
@@ -34,7 +39,7 @@ function rustPassChannel(nacl, exchange) {
     }
   }
   async function call(action, args = {}) {
-    check(!closed && shared && ["get-databasehash","test-associate","associate"].includes(action));
+    check(!closed && shared && ["get-databasehash","test-associate","associate","get-database-entries","get-logins"].includes(action));
     const nonce = nacl.randomBytes(24);
     const text = new TextEncoder().encode(JSON.stringify({...args, action}));
     const cipher = nacl.box.after(text, nonce, shared);
@@ -44,7 +49,7 @@ function rustPassChannel(nacl, exchange) {
     // RustPass increments the 24-byte nonce little-endian on reply.
     for (let i = 0; i < nonce.length; i++) if (++nonce[i] & 255) break;
     check(!closed && r.action === action && r.nonce === encode(nonce) && !r.error);
-    const frame = decode(r.message);
+    const frame = decode(r.message, ["get-database-entries","get-logins"].includes(action) ? 768*1024 : 8192);
     check(frame.length >= 40 && nacl.verify(frame.subarray(0,24), nonce));
     const plain = nacl.box.open.after(frame.subarray(24), nonce, shared);
     check(plain);

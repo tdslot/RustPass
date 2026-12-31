@@ -11,10 +11,10 @@ const labels = {
   locked:["Connected · Locked","Open or unlock a test vault","Request the RustPass window, then unlock in the desktop app. This panel updates automatically."],
   requested:["Connected · Locked","Continue in RustPass","If the window stays in the background, select RustPass in the Dock or taskbar."],
   rejected:["Rejected · P1","Vault rejected this pairing","The active vault did not accept the saved pairing. Check the vault file and whether the last save succeeded before pairing again."],
-  unpaired:["Unpaired","Pair a disposable test vault","Approval adds a browser association to the active vault. Use an empty test vault only. Pairing lasts for this browser session."],
+  unpaired:["Unpaired","Pair a disposable test vault","Approval adds a browser association to the active vault. Use synthetic data only. Enable search in the RustPass approval dialog. Pairing lasts for this browser session."],
   approving:["Waiting","Confirm in RustPass","Check the active test vault before approving. You can cancel in the desktop app."],
   switched:["Vault changed","Different vault selected","Switch back to your paired test vault."],
-  connected:["Connected","Test vault connected","The desktop app accepted the pairing. This build checks connection status only and cannot read logins."]
+  connected:["Connected","Test vault connected","Checking the active site…"]
 };
 const el = id => document.getElementById(id);
 const view = browser.runtime.connect({name:"status"});
@@ -23,8 +23,75 @@ function showPairingId(id) {
   line.hidden = !id;
   line.textContent = id ? "Pairing ID · " + id : "";
 }
+const notes = {
+  limit:"The test vault exceeds the listing size limit.",
+  disabled:"Search is off. Pair again and enable search in RustPass.",
+  unsupported:"Open a regular HTTPS site or the local test form, then reopen RustPass.",
+  expired:"Page or connection changed. Reopen the popup.",
+  confirm:"Check both addresses in RustPass and choose Fill once or Deny.",
+  cancelled:"No login filled. Reopen the popup to try again.",
+  noform:"No single empty sign-in form found. Check the page and try again.",
+  busy:"Checking connection. Try again in a moment.",
+  filled:"Login filled. Check the fields before signing in."
+};
+let listing;
+function clearSearch() {
+  listing = undefined;
+  el("query").value = "";
+  el("search").hidden = el("notice").hidden = true;
+  el("results").textContent = "";
+  el("site").textContent = "";
+}
+function renderMatches() {
+  if (!listing) return;
+  const query = el("query").value.trim().toLowerCase();
+  const here = entry => entry.url === listing.origin;
+  const rows = listing.entries.filter(entry => query
+    ? [entry.title,entry.url].some(value=>value.toLowerCase().includes(query)) : here(entry));
+  rows.sort((a,b)=>Number(here(b))-Number(here(a)) || a.title.localeCompare(b.title));
+  el("matches").textContent = rows.length
+    ? (query ? "Vault results" : "This site") + " · " + rows.length
+    : query ? "No results" : "No matches here. Search by title or host.";
+  const container = el("results");
+  container.textContent = "";
+  for (const entry of rows.slice(0,50)) {
+    const row = document.createElement("button");
+    row.type = "button";
+    const name = document.createElement("strong");
+    name.textContent = entry.title;
+    const address = document.createElement("span");
+    address.textContent = entry.url;
+    const action = document.createElement("b");
+    action.textContent = here(entry) ? "Fill" : "Review";
+    row.append(name,address,action);
+    row.onclick = event => {
+      if (event.isTrusted) view.postMessage({fill:entry.uuid});
+    };
+    container.append(row);
+  }
+  if (rows.length>50) el("matches").textContent += " · First 50, refine search";
+}
+el("query").oninput = renderMatches;
 view.onMessage.addListener(message => {
+  if (message.event) {
+    el("title").hidden = el("detail").hidden = true;
+    if (message.event === "entries") {
+      listing = message;
+      el("search").hidden = false;
+      el("notice").hidden = true;
+      el("site").textContent = listing.origin;
+      renderMatches();
+      el("query").focus();
+    } else {
+      if (message.event !== "busy") clearSearch();
+      el("notice").hidden = false;
+      el("notice").textContent = notes[message.event];
+    }
+    return;
+  }
   const state = typeof message === "string" ? message : message.state;
+  if (state !== "connected") clearSearch();
+  el("title").hidden = el("detail").hidden = !!listing || !el("notice").hidden;
   showPairingId(state === "connected" ? message.shortId : null);
   document.body.dataset.state = state;
   [el("badge").textContent,el("title").textContent,el("detail").textContent] = labels[state];
@@ -35,6 +102,8 @@ view.onMessage.addListener(message => {
   el("retry").hidden = ["approving","connecting"].includes(state);
 });
 view.onDisconnect.addListener(() => {
+  clearSearch();
+  el("title").hidden = el("detail").hidden = false;
   showPairingId(null);
   el("badge").textContent = "Offline";
   el("title").textContent = "Extension stopped";

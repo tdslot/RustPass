@@ -1,0 +1,102 @@
+"use strict";
+
+// Only a live popup may start a selection. An approval can outlive popup focus.
+const selections = new Map();
+const siteAllowed = url => !url.username && !url.password &&
+  (url.protocol === "https:" || (url.protocol === "http:" &&
+   ["127.0.0.1","localhost","[::1]"].includes(url.hostname)));
+
+async function currentTab() {
+  const [tab] = await browser.tabs.query({active:true,lastFocusedWindow:true});
+  if (!tab?.url || tab.status !== "complete" || !siteAllowed(new URL(tab.url))) return null;
+  return {id:tab.id,url:tab.url};
+}
+function notify(view, event, data = {}) {
+  if (views.has(view)) {
+    try { view.postMessage({event,...data}); } catch { selections.delete(view); }
+  }
+}
+async function listFor(view,c,pair) {
+  if (!views.has(view) || selections.has(view)) return;
+  let tab;
+  try { tab = await currentTab(); } catch {}
+  if (!tab) return notify(view,"unsupported");
+  const origin = new URL(tab.url).origin;
+  const request = {hash:pair.hash, keys:[{id:pair.id,key:pair.key}], submitUrl:origin};
+  const result = await c.channel.call("get-database-entries",request);
+  if (connection !== c || !views.has(view)) return;
+  if (result.errorCode === "limit") return notify(view,"limit");
+  if (result.success !== "true" || result.hash !== pair.hash || !Array.isArray(result.entries))
+    return notify(view,"disabled");
+  const token = crypto.randomUUID();
+  let documentId;
+  try {
+    const [frame] = await browser.scripting.executeScript({
+      target:{tabId:tab.id,frameIds:[0]},func:rustPassForm,args:[origin,token,null]
+    });
+    if (!frame?.result || frame.frameId !== 0) throw new Error();
+    documentId = frame.documentId;
+  } catch { return notify(view,"unsupported"); }
+  if (connection !== c || !views.has(view)) return;
+  const entries = [];
+  for (const item of result.entries) {
+    if (typeof item?.title !== "string" || typeof item.url !== "string" ||
+        typeof item.uuid !== "string" || !/^[a-f0-9-]{36}$/.test(item.uuid)) continue;
+    const url = new URL(item.url);
+    if (siteAllowed(url) && url.origin === item.url)
+      entries.push({uuid:item.uuid,title:item.title,url:url.origin});
+  }
+  selections.set(view,{tab,token,documentId,origin,entries});
+  notify(view,"entries",{origin,entries});
+}
+
+async function fillSelection(view,uuid) {
+  const session=selections.get(view), c=connection, pair=pairing;
+  const item=session?.entries.find(entry=>entry.uuid===uuid);
+  if (!item || !c || !pair || state!=="connected") return notify(view,"expired");
+  if (c.busy) return notify(view,"busy");
+  c.busy=true;
+  clearTimeout(timer);
+  selections.clear();
+  const {tab,token,origin,documentId}=session;
+  const deadline=Date.now()+65000;
+  let changed=false;
+  const onUpdate=(id,info)=>{
+    if (id===tab.id && (info.status==="loading" || info.url)) changed=true;
+  };
+  const onActivate=info=>{ if (info.tabId!==tab.id) changed=true; };
+  browser.tabs.onUpdated.addListener(onUpdate);
+  browser.tabs.onActivated.addListener(onActivate);
+  const valid=async()=>{
+    const active=await currentTab();
+    return !changed && connection===c && pairing===pair && active?.id===tab.id &&
+      active.url===tab.url && Date.now()<deadline;
+  };
+  try {
+    if (!await valid() || !views.has(view)) return notify(view,"expired");
+    notify(view,"confirm");
+    const reply=await c.channel.call("get-logins",{
+      keys:[{id:pair.id,key:pair.key}],hash:pair.hash,submitUrl:origin,
+      url:"keepassxc://by-uuid/"+item.uuid,savedOrigin:item.url,title:item.title
+    });
+    if (reply.success!=="true" || reply.hash!==pair.hash || !Array.isArray(reply.entries) ||
+        reply.entries.length!==1) return notify(view,"cancelled");
+    const [entry]=reply.entries;
+    if (entry?.uuid!==uuid || typeof entry.login!=="string" ||
+        typeof entry.password!=="string" || !entry.password || !await valid())
+      return notify(view,"expired");
+    const target = documentId ? {tabId:tab.id,documentIds:[documentId]} : {tabId:tab.id,frameIds:[0]};
+    const [frame]=await browser.scripting.executeScript({target,func:rustPassForm,
+      args:[origin,token,{login:entry.login,password:entry.password}]});
+    notify(view,frame?.result===true?"filled":"noform");
+  } catch {
+    notify(view,"expired");
+  } finally {
+    browser.tabs.onUpdated.removeListener(onUpdate);
+    browser.tabs.onActivated.removeListener(onActivate);
+    if (connection===c) {
+      c.busy=false;
+      schedule(5000);
+    }
+  }
+}

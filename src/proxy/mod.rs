@@ -174,6 +174,8 @@ pub const ENTRY_BROWSER_SETTINGS_KEY: &str = "KeePassXC-Browser Settings";
 struct StoredAssociation {
     name: String,
     key: String,
+    #[serde(default)]
+    allow_search: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     created_at: Option<String>,
 }
@@ -219,6 +221,26 @@ pub fn load_vault_associations(db: &Database) -> HashMap<String, (String, [u8; 3
 
 /// Persists a browser extension association in `db.meta.custom_data`.
 pub fn save_vault_association(db: &mut Database, id: &str, name: &str, key: &[u8; 32]) {
+    save_browser_pairing(db, id, name, key, false);
+}
+
+pub(crate) fn search_allowed(db: &Database, id: &str, key: &str) -> bool {
+    verify_vault_association(db, id, key)
+        && db
+            .meta
+            .custom_data
+            .get(BROWSER_ASSOC_KEY)
+            .and_then(|raw| serde_json::from_str::<HashMap<String, StoredAssociation>>(raw).ok())
+            .is_some_and(|map| map.get(id).is_some_and(|pair| pair.allow_search))
+}
+
+pub(crate) fn save_browser_pairing(
+    db: &mut Database,
+    id: &str,
+    name: &str,
+    key: &[u8; 32],
+    allow_search: bool,
+) {
     let mut map: HashMap<String, StoredAssociation> = db
         .meta
         .custom_data
@@ -230,6 +252,7 @@ pub fn save_vault_association(db: &mut Database, id: &str, name: &str, key: &[u8
         StoredAssociation {
             name: name.to_string(),
             key: b64(key),
+            allow_search,
             created_at: time::OffsetDateTime::now_utc()
                 .format(time::macros::format_description!(
                     "[year]-[month]-[day] [hour]:[minute] UTC"
