@@ -1728,7 +1728,7 @@ pub struct DbSettingsModal {
     pub(crate) password_request: Option<(Zeroizing<String>, Zeroizing<String>)>,
     page: VaultPage,
     connections: Option<std::collections::BTreeMap<String, crate::proxy::BrowserConnection>>,
-    revoked: std::collections::BTreeSet<String>,
+    revoked: Vec<(String, crate::proxy::BrowserConnection)>,
     initial_tuning: (u64, u64, u32),
     pub open: bool,
     pub db_name: String,
@@ -1908,6 +1908,24 @@ impl DbSettingsModal {
         );
     }
 
+    fn stage_revocation(&mut self, id: &str) {
+        if let Some(pair) = self
+            .connections
+            .as_mut()
+            .and_then(|map| map.remove_entry(id))
+        {
+            self.revoked.push(pair);
+        }
+    }
+
+    fn undo_revocation(&mut self) {
+        if let Some(connections) = &mut self.connections
+            && let Some((id, connection)) = self.revoked.pop()
+        {
+            connections.insert(id, connection);
+        }
+    }
+
     fn connections_page(&mut self, ui: &mut egui::Ui, palette: &VaultPalette, t: &Texts) {
         let Some(connections) = &self.connections else {
             ui.label(RichText::new(t.dbs_connections_error).color(palette.warning));
@@ -1915,29 +1933,23 @@ impl DbSettingsModal {
         };
         if connections.is_empty() {
             ui.label(RichText::new(t.dbs_connections_empty).color(palette.text_muted));
-            return;
         }
+        let mut remove = None;
         for (index, (id, connection)) in connections.iter().enumerate() {
             if index > 0 {
                 card_divider(ui, palette);
             }
-            let pending = self.revoked.contains(id);
             ui.push_id(id, |ui| {
                 let row = egui::vec2(ui.available_width(), 42.0);
                 let layout = egui::Layout::right_to_left(egui::Align::Center);
                 ui.allocate_ui_with_layout(row, layout, |ui| {
-                    let action = if pending { t.dbs_undo } else { t.dbs_revoke };
-                    if settings_secondary(ui, action, palette) && !self.revoked.remove(id) {
-                        self.revoked.insert(id.clone());
+                    if settings_secondary(ui, t.dbs_revoke, palette) {
+                        remove = Some(id.clone());
                     }
                     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                         ui.spacing_mut().item_spacing.y = 4.0;
-                        let name = semibold_text(&connection.name, 14.5);
-                        let name = if pending {
-                            name.strikethrough().color(palette.warning)
-                        } else {
-                            name.color(palette.text_primary)
-                        };
+                        let name =
+                            semibold_text(&connection.name, 14.5).color(palette.text_primary);
                         ui.add(egui::Label::new(name).truncate())
                             .on_hover_text(&connection.name);
                         let mut info = format!("ID {:.8}", id);
@@ -1950,6 +1962,26 @@ impl DbSettingsModal {
                     });
                 });
             });
+        }
+        if let Some(id) = remove {
+            self.stage_revocation(&id);
+            ui.ctx().request_repaint();
+        } else if let Some((id, last)) = self.revoked.last() {
+            ui.add_space(6.0);
+            let undo = ui
+                .horizontal(|ui| {
+                    let clicked = settings_secondary(ui, t.dbs_undo, palette);
+                    let label = format!("{}  ·  ID {:.8}", last.name, id);
+                    ui.add(
+                        egui::Label::new(RichText::new(label).color(palette.text_muted)).truncate(),
+                    );
+                    clicked
+                })
+                .inner;
+            if undo {
+                self.undo_revocation();
+                ui.ctx().request_repaint();
+            }
         }
     }
 
@@ -2044,7 +2076,8 @@ impl DbSettingsModal {
     }
 
     fn apply_to(&self, db: &mut Database) {
-        crate::proxy::revoke_browser_connections(db, &self.revoked);
+        let ids = self.revoked.iter().map(|(id, _)| id.clone()).collect();
+        crate::proxy::revoke_browser_connections(db, &ids);
         db.meta.database_name.clone_from(&self.db_name);
         db.meta
             .database_description
@@ -2291,6 +2324,28 @@ mod tests {
     }
 
     #[test]
+    fn vault_settings_revoke_hides_rows_and_undo_restores_in_reverse_order() {
+        let mut db = Database::new("Demo");
+        for id in ["a", "b", "c"] {
+            crate::proxy::save_vault_association(&mut db, id, "Firefox", &[1; 32]);
+        }
+        let mut draft = DbSettingsModal::default();
+        draft.load_from(&db);
+        draft.stage_revocation("b");
+        draft.stage_revocation("a");
+        assert_eq!(draft.connections.as_ref().unwrap().len(), 1);
+        assert!(draft.connections.as_ref().unwrap().contains_key("c"));
+        draft.stage_revocation("c");
+        assert!(draft.connections.as_ref().unwrap().is_empty());
+        assert_eq!(crate::proxy::browser_connections(&db).unwrap().len(), 3);
+        for id in ["c", "a", "b"] {
+            draft.undo_revocation();
+            assert!(draft.connections.as_ref().unwrap().contains_key(id));
+        }
+        assert!(!draft.has_changes(&db));
+    }
+
+    #[test]
     fn vault_settings_revoke_only_selected_browser_after_apply_and_reopen() {
         use crate::proxy::{BROWSER_ASSOC_KEY, save_vault_association, verify_vault_association};
         use base64::Engine as _;
@@ -2311,13 +2366,13 @@ mod tests {
         assert_eq!(connections.len(), 2);
         assert!(connections["old"].created_at.is_none());
         assert!(connections["second"].created_at.is_some());
-        draft.revoked.insert("old".into());
+        draft.stage_revocation("old");
         assert!(draft.has_changes(&db));
         assert!(verify_vault_association(&db, "old", &key));
         // Discard the draft and open settings again.
         draft.load_from(&db);
         assert!(!draft.has_changes(&db));
-        draft.revoked.insert("old".into());
+        draft.stage_revocation("old");
         save_vault_association(&mut db, "new", "Firefox", &[3; 32]);
         draft.apply_to(&mut db);
         let credentials = crate::crypto::kdf::MasterCredentials::with_password("test-vault");
@@ -2329,7 +2384,8 @@ mod tests {
             assert!(verify_vault_association(&reopened, id, &encoded));
         }
         draft.load_from(&reopened);
-        draft.revoked.extend(["second".into(), "new".into()]);
+        draft.stage_revocation("second");
+        draft.stage_revocation("new");
         draft.apply_to(&mut reopened);
         assert!(!reopened.meta.custom_data.contains_key(BROWSER_ASSOC_KEY));
     }
