@@ -1,5 +1,11 @@
 "use strict";
 const labels = {
+  missing:["Offline · H1","Firefox cannot find the host","Check the lab host registration and the extension ID."],
+  host:["Offline · H2","Native host disconnected","Check that the registered proxy is executable and Firefox can start it."],
+  desktop:["Offline · D1","Proxy cannot reach RustPass","Enable browser integration. If another app owns the desktop socket, quit it and restart RustPass."],
+  timeout:["Offline · T1","Request timed out","Check for a pending approval in RustPass and retry."],
+  handshake:["Offline · K1","Unexpected key exchange","Check that RustPass owns the desktop socket. Quit KeePassXC before restarting the lab."],
+  invalid:["Offline · K2","Invalid desktop reply","The extension stopped this session. Check the desktop version and socket owner."],
   connecting:["Checking","Connecting to RustPass…","Checking the local desktop connection."],
   offline:["Offline","Waiting for RustPass","Check the native host and enable browser integration in RustPass. The extension will retry automatically."],
   locked:["Connected · Locked","Open or unlock a test vault","Use the RustPass desktop app. This panel updates automatically."],

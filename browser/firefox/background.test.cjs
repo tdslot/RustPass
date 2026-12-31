@@ -54,7 +54,7 @@ test("desktop restart, backoff, lock, switch and revocation",async()=>{
   assert.equal(h.state(),"connected");
   h.fail=true;
   await h.tick();
-  assert.equal(h.state(),"offline");
+  assert.equal(h.state(),"invalid");
   assert.equal(h.delay(),1000);
   await h.tick();
   assert.equal(h.delay(),2000);
@@ -82,7 +82,7 @@ test("popup sender restriction, no implicit pairing, disconnect recovery",async(
   assert(h.denied);
   h.open();await flush();
   h.disconnect();
-  assert.equal(h.state(),"offline");
+  assert.equal(h.state(),"host");
   await h.tick();
   assert.equal(h.state(),"unpaired");
   assert(h.commands.every(a=>a==="get-databasehash"));
@@ -114,7 +114,7 @@ test("native timeout and disconnect during approval discard late replies",async(
     onMessage:event(fn=>command=fn),postMessage:s=>states.push(s)});
   await flush();
   timeout();await flush();
-  assert.equal(states.at(-1),"offline");
+  assert.equal(states.at(-1),"timeout");
   wait.pop()();await flush();
   assert.equal(states.at(-1),"unpaired");
   command("pair");await flush();

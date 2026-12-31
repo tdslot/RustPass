@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "RustPass Browser · Connection Lab",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Firefox connection prototype for disposable RustPass vaults. No page access.",
   "browser_specific_settings": {"gecko": {"id": "firefox-lab@rustpass.invalid", "data_collection_permissions": {"required": ["none"]}}},
   "permissions": ["nativeMessaging"],

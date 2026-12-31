@@ -14,14 +14,14 @@ function schedule(delay) {
   clearTimeout(timer);
   timer = setTimeout(() => poll(false), delay);
 }
-function drop(c) {
+function drop(c, reason = "offline") {
   if (connection !== c) return;
   connection = undefined;
   currentHash = undefined;
   c?.channel.close();
   c?.reject?.(new Error("Disconnected"));
   c?.port.disconnect();
-  update("offline");
+  update(reason);
   schedule(retry);
   retry = Math.min(30000, retry * 2);
 }
@@ -30,7 +30,7 @@ function connect() {
   const c = {port};
   c.channel = rustPassChannel(nacl, request => new Promise((resolve, reject) => {
     if (c !== connection || c.reject) return reject(new Error("Invalid session"));
-    const deadline = setTimeout(() => drop(c), request.action === "associate" ? 90000 : 8000);
+    const deadline = setTimeout(() => drop(c, "timeout"), request.action === "associate" ? 90000 : 8000);
     function finish(fn, value) {
       clearTimeout(deadline);
       c.resolve = c.reject = undefined;
@@ -40,8 +40,16 @@ function connect() {
     c.reject = err => finish(reject, err);
     port.postMessage(request);
   }));
-  port.onDisconnect.addListener(() => drop(c));
-  port.onMessage.addListener(msg => c.resolve ? c.resolve(msg) : drop(c));
+  port.onDisconnect.addListener(() => {
+    const missing = /no such native application|not found|not allowed/i.test(port.error?.message || "");
+    drop(c, missing ? "missing" : "host");
+  });
+  port.onMessage.addListener(msg => {
+    if (msg?.error === "RustPass is not running or browser integration is disabled") {
+      drop(c, "desktop");
+    } else if (c.resolve) c.resolve(msg);
+    else drop(c, "invalid");
+  });
   return c;
 }
 
@@ -50,11 +58,14 @@ async function poll(pair) {
   clearTimeout(timer);
   let c = connection;
   const requestedHash = currentHash;
+  let stage = "host";
   try {
     const fresh = !c;
     if (fresh) connection = c = connect();
     c.busy = true;
+    stage = "handshake";
     if (fresh) await c.channel.start();
+    stage = "invalid";
     const result = await c.channel.call("get-databasehash", {triggerUnlock:false});
     if (result.error === "Database not opened" && result.errorCode === "1") {
       currentHash = undefined;
@@ -86,7 +97,7 @@ async function poll(pair) {
       } else update("connected");
     }
   } catch {
-    drop(c);
+    drop(c, stage);
   } finally {
     if (c && c === connection) {
       c.busy = false;
