@@ -31,7 +31,7 @@ passkeys and filling are outside this build.
    **Pair test vault** once and approve in the RustPass desktop window.
    Pairing adds an association to the vault. Save the test vault before
    closing the GUI. The browser keeps its side in memory only.
-5. Lock and unlock the vault. Quit and restart the GUI using the same
+5. Lock the vault. Click **Unlock in RustPass** in the popup. The OS may only highlight the desktop icon. Unlock in RustPass. Quit and restart the GUI using the same
    configuration, reopen that same test vault and check the popup again.
    Expect Connected to return without a page reload or a new pairing.
    Repeat after sleep. Polling runs every five seconds while healthy.

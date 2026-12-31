@@ -53,7 +53,7 @@ function connect() {
   return c;
 }
 
-async function poll(pair) {
+async function poll(pair, triggerUnlock = false) {
   if (connection?.busy) return;
   clearTimeout(timer);
   let c = connection;
@@ -66,10 +66,10 @@ async function poll(pair) {
     stage = "handshake";
     if (fresh) await c.channel.start();
     stage = "invalid";
-    const result = await c.channel.call("get-databasehash", {triggerUnlock:false});
+    const result = await c.channel.call("get-databasehash", {triggerUnlock});
     if (result.error === "Database not opened" && result.errorCode === "1") {
       currentHash = undefined;
-      update("locked");
+      update(triggerUnlock ? "requested" : "locked");
       return;
     }
     const hash = result.hash;
@@ -133,6 +133,12 @@ browser.runtime.onConnect.addListener(view => {
   views.add(view);
   view.onDisconnect.addListener(() => views.delete(view));
   view.onMessage.addListener(cmd => {
+    // Only a deliberate popup action may request desktop attention.
+    // Never carry that intent over a reconnect or a scheduled status check.
+    if (cmd === "unlock" && state === "locked" && connection) {
+      if (connection.busy) view.postMessage("locked");
+      else poll(false, true);
+    }
     if (cmd === "pair" && ["unpaired", "rejected"].includes(state)) poll(true);
     if (cmd === "retry" && !connection?.busy) {
       if (connection) drop(connection);

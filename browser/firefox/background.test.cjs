@@ -8,7 +8,7 @@ const flush = () => new Promise(resolve=>setImmediate(resolve));
 function harness() {
   let time, callback, onView, onCommand, disconnect, saved, port;
   const counts = {start:0, pair:0, verify:0};
-  const h = {hash:"a".repeat(64), states:[], commands:[], counts};
+  const h = {hash:"a".repeat(64), states:[], commands:[], requests:[], counts};
   const event = fn=>({addListener:fn});
   const runtime = {
     id:"test", getURL:x=>x, onConnect:event(fn=>onView=fn),
@@ -19,6 +19,7 @@ function harness() {
     close(){},
     async call(action,args){
       h.commands.push(action);
+      if (action === "get-databasehash") h.requests.push(args.triggerUnlock);
       if(h.fail) throw new Error("Proxy unavailable");
       if(!h.hash)return {error:"Database not opened",errorCode:"1"};
       const ok={success:"true",hash:h.hash};
@@ -159,3 +160,28 @@ for (const [name, reply, expected] of [
     assert.equal(h.counts.pair,1);
   });
 }
+
+test("desktop attention is opt-in, only while locked, and never replayed",async()=>{
+  const h=harness();
+  h.open(); await flush();
+  await h.command("unlock");
+  assert.equal(h.requests.includes(true),false);
+  await h.command("pair");
+  h.hash=null;
+  await h.tick();
+  h.open(); await flush();
+  assert.equal(h.state(),"locked");
+  assert.equal(h.requests.includes(true),false);
+  await h.command("unlock");
+  assert.equal(h.state(),"requested");
+  assert.equal(h.requests.at(-1),true);
+  await h.command("unlock");
+  h.disconnect();
+  await h.tick();
+  assert.equal(h.state(),"locked");
+  h.hash="a".repeat(64);
+  await h.tick();
+  assert.equal(h.state(),"connected");
+  assert.equal(h.requests.filter(Boolean).length,1);
+  assert.equal(h.counts.pair,1);
+});

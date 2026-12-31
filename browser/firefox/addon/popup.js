@@ -8,7 +8,8 @@ const labels = {
   invalid:["Offline · K2","Invalid desktop reply","The extension stopped this session. Check the desktop version and socket owner."],
   connecting:["Checking","Connecting to RustPass…","Checking the local desktop connection."],
   offline:["Offline","Waiting for RustPass","Check the native host and enable browser integration in RustPass. The extension will retry automatically."],
-  locked:["Connected · Locked","Open or unlock a test vault","Use the RustPass desktop app. This panel updates automatically."],
+  locked:["Connected · Locked","Open or unlock a test vault","Request the RustPass window, then unlock in the desktop app. This panel updates automatically."],
+  requested:["Connected · Locked","Continue in RustPass","If the window stays in the background, select RustPass in the Dock or taskbar."],
   rejected:["Rejected · P1","Vault rejected this pairing","The active vault did not accept the saved pairing. Check the vault file and whether the last save succeeded before pairing again."],
   unpaired:["Unpaired","Pair a disposable test vault","Approval adds a browser association to the active vault. Use an empty test vault only. Pairing lasts for this browser session."],
   approving:["Waiting","Confirm in RustPass","Check the active test vault before approving. You can cancel in the desktop app."],
@@ -21,6 +22,8 @@ view.onMessage.addListener(state => {
   document.body.dataset.state = state;
   [el("badge").textContent,el("title").textContent,el("detail").textContent] = labels[state];
   el("mark").setAttribute("d", state==="connected" ? "M8 12l3 3 5-6" : "M8 12h8");
+  el("unlock").hidden = state !== "locked";
+  el("unlock").disabled = false;
   el("pair").hidden = !["unpaired", "rejected"].includes(state);
   el("retry").hidden = ["approving","connecting"].includes(state);
 });
@@ -28,7 +31,12 @@ view.onDisconnect.addListener(() => {
   el("badge").textContent = "Offline";
   el("title").textContent = "Extension stopped";
   el("detail").textContent = "Reopen the popup to check the connection.";
-  el("pair").hidden = el("retry").hidden = true;
+  el("unlock").hidden = el("pair").hidden = el("retry").hidden = true;
 });
+el("unlock").onclick = event => {
+  if (!event.isTrusted) return;
+  el("unlock").disabled = true;
+  view.postMessage("unlock");
+};
 el("pair").onclick = () => view.postMessage("pair");
 el("retry").onclick = () => view.postMessage("retry");
