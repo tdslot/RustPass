@@ -15,3 +15,4 @@ button { border:none; cursor:pointer; background:none; color:var(--mint); font:6
 button:focus-visible { outline:2px solid white }
 button:hover { background:#08483e }
 #pair, #unlock { margin-top:18px; background:var(--mint); color:#012821; padding:11px 24px }
+#pairing-id { margin-top:14px; color:var(--mint); font:600 13px ui-monospace,monospace; letter-spacing:.3px }

@@ -4,10 +4,15 @@ const host = "org.rustpass.firefox_lab";
 const views = new Set();
 let connection, pairing, timer, retry = 1000, state = "connecting";
 let currentHash, rejectedHash;
+function popupStatus() {
+  return state === "connected" && pairing
+    ? {state, shortId: pairing.id.slice(0, 8)}
+    : state;
+}
 function update(next) {
   state = next;
   for (const view of views) {
-    try { view.postMessage(next); } catch { views.delete(view); }
+    try { view.postMessage(popupStatus()); } catch { views.delete(view); }
   }
 }
 function schedule(delay) {
@@ -79,8 +84,8 @@ async function poll(pair, triggerUnlock = false) {
     if (pair && requestedHash === hash && !pairing) {
       update("approving");
       const key = btoa(String.fromCharCode(...nacl.randomBytes(32)));
-      const r = await c.channel.call("associate", {key});
-      if (r.success !== "true" || r.hash !== hash || !/^[a-f0-9]{32}$/.test(r.id)) {
+      const r = await c.channel.call("associate", {key, rustPassBrowser:"firefox"});
+      if (r.success !== "true" || r.hash !== hash || typeof r.id !== "string" || !/^[a-f0-9]{32}$/.test(r.id)) {
         update("unpaired");
         return;
       }
@@ -146,7 +151,7 @@ browser.runtime.onConnect.addListener(view => {
       poll(false);
     }
   });
-  view.postMessage(state);
+  view.postMessage(popupStatus());
   poll(false);
 });
 poll(false);

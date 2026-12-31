@@ -26,6 +26,7 @@ function harness() {
       if(action==="get-databasehash")return ok;
       if(action==="associate"){
         counts.pair++;
+        assert.equal(args.rustPassBrowser,"firefox");
         saved=args.key;
         return {...ok,id:"1".repeat(32)};
       }
@@ -45,7 +46,7 @@ function harness() {
   h.command=async cmd=>{onCommand(cmd);await flush()};
   h.disconnect=()=>disconnect();
   h.delay=()=>time;
-  h.state=()=>h.states.at(-1);
+  h.state=()=>h.states.at(-1)?.state ?? h.states.at(-1);
   return h;
 }
 test("desktop restart, backoff, lock, switch and revocation",async()=>{
@@ -129,7 +130,7 @@ test("native timeout and disconnect during approval discard late replies",async(
   old({id:"1".repeat(32),success:"true",hash:"a".repeat(64)});
   await flush();
   assert.equal(states.at(-1),"unpaired");
-  assert(!states.includes("connected"));
+  assert(!states.some(s => s === "connected" || s.state === "connected"));
 });
 
 for (const [name, reply, expected] of [
@@ -184,4 +185,36 @@ test("desktop attention is opt-in, only while locked, and never replayed",async(
   assert.equal(h.state(),"connected");
   assert.equal(h.requests.filter(Boolean).length,1);
   assert.equal(h.counts.pair,1);
+});
+
+test("only verified connections expose a short display ID to the popup",async()=>{
+  const h=harness();
+  h.open(); await flush();
+  await h.command("pair");
+  const status = h.states.at(-1);
+  assert.deepEqual({...status},{state:"connected",shortId:"11111111"});
+  h.open();
+  assert.deepEqual({...h.states.at(-1)},{...status});
+  await flush();
+  h.hash=null;
+  await h.tick();
+  assert.equal(h.states.at(-1),"locked");
+  let receive, disconnect;
+  const elements={};
+  vm.runInNewContext(fs.readFileSync(__dirname+"/addon/popup.js","utf8"), {
+    browser:{runtime:{connect:()=>({
+      onMessage:{addListener:fn=>receive=fn},onDisconnect:{addListener:fn=>disconnect=fn}
+    })}},
+    document:{body:{dataset:{}},getElementById:id=>elements[id]??={setAttribute(){}}}
+  });
+  receive(status);
+  assert.equal(elements["pairing-id"].textContent,"Pairing ID · 11111111");
+  for (const state of ["locked","switched","rejected","offline"]) {
+    receive(state);
+    assert.equal(elements["pairing-id"].hidden,true);
+    assert.equal(elements["pairing-id"].textContent,"");
+    receive(status);
+  }
+  disconnect();
+  assert.equal(elements["pairing-id"].hidden,true);
 });

@@ -45,8 +45,29 @@ struct LoginCandidate {
     group: String,
 }
 
+// The browser hint selects a display label only. Never trust it as client identity.
+fn pairing_suggestion(db: &crate::model::Database, request: &Value) -> (String, String) {
+    let browser = match request.get("rustPassBrowser").and_then(Value::as_str) {
+        Some("firefox") => "Firefox Browser",
+        _ => "Browser",
+    };
+    let existing = crate::proxy::browser_connections(db).unwrap_or_default();
+    loop {
+        let id = Uuid::new_v4().simple().to_string();
+        let short = &id[..8];
+        let name = format!("{browser} · {short}");
+        if !existing
+            .iter()
+            .any(|(key, item)| key.starts_with(short) || item.name == name)
+        {
+            return (id, name);
+        }
+    }
+}
+
 enum ActiveBrowserPrompt {
     Associate {
+        id: String,
         id_key: [u8; 32],
         name_buf: String,
         reply_tx: mpsc::SyncSender<Value>,
@@ -275,13 +296,13 @@ impl RustPassApp {
                 let _ = req.reply_tx.send(resp);
             }
             "associate" => {
-                if self.active_session().and_then(|s| s.db.as_ref()).is_none() {
+                let Some(db) = self.active_session().and_then(|s| s.db.as_ref()) else {
                     let _ = req.reply_tx.send(json!({
                         "error": "Database not opened",
                         "errorCode": "1",
                     }));
                     return;
-                }
+                };
                 let Some(key_b64) = req.inner.get("key").and_then(Value::as_str) else {
                     let _ = req.reply_tx.send(json!({
                         "error": "associate request is missing idKey",
@@ -291,11 +312,13 @@ impl RustPassApp {
                 };
                 match decode_association_key(key_b64) {
                     Ok(id_key) => {
+                        let (id, name_buf) = pairing_suggestion(db, &req.inner);
                         self.browser
                             .prompts
                             .push_back(ActiveBrowserPrompt::Associate {
                                 id_key,
-                                name_buf: "Browser".to_string(),
+                                id,
+                                name_buf,
                                 reply_tx: req.reply_tx,
                             });
                         ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
@@ -657,12 +680,13 @@ impl RustPassApp {
                 );
                 if allow {
                     if let ActiveBrowserPrompt::Associate {
+                        id,
                         id_key,
                         name_buf,
                         reply_tx,
                     } = prompt
                     {
-                        self.complete_browser_associate(id_key, name_buf, reply_tx);
+                        self.complete_browser_associate(id, id_key, name_buf, reply_tx);
                     }
                 } else if deny || dismissed {
                     reply_rejected(prompt);
@@ -926,6 +950,7 @@ impl RustPassApp {
 
     fn complete_browser_associate(
         &mut self,
+        id: String,
         id_key: [u8; 32],
         name: String,
         reply_tx: mpsc::SyncSender<Value>,
@@ -935,9 +960,8 @@ impl RustPassApp {
         let resp = if let Some(sess) = self.active_session_mut()
             && let Some(ref mut db) = sess.db
         {
-            let id = Uuid::new_v4().to_string().replace('-', "");
             let clean_name = if name.trim().is_empty() {
-                "Browser".to_string()
+                format!("Browser · {:.8}", id)
             } else {
                 name.trim().to_string()
             };
@@ -1163,6 +1187,23 @@ mod tests {
     use crypto_box::{SalsaBox, SecretKey};
     use std::time::{Duration, Instant};
 
+    #[test]
+    fn pairing_suggestion_matches_saved_id_and_ignores_arbitrary_labels() {
+        let mut db = crate::model::Database::new("Test");
+        let request = json!({"rustPassBrowser":"firefox"});
+        let (id, name) = pairing_suggestion(&db, &request);
+        assert_eq!(id.len(), 32);
+        assert_eq!(name, format!("Firefox Browser · {}", &id[..8]));
+        save_vault_association(&mut db, &id, &name, &[1; 32]);
+        let (next, next_name) = pairing_suggestion(&db, &request);
+        assert_ne!(name, next_name);
+        assert_ne!(&id[..8], &next[..8]);
+        for other in [json!({}), json!({"rustPassBrowser":"Custom text"})] {
+            let (id, name) = pairing_suggestion(&db, &other);
+            assert_eq!(name, format!("Browser · {}", &id[..8]));
+        }
+    }
+
     fn test_endpoint(tag: &str) -> IpcEndpoint {
         let id = Uuid::new_v4().simple();
         #[cfg(windows)]
@@ -1347,10 +1388,11 @@ mod tests {
                 }
                 match app.browser.prompts.pop_front().unwrap() {
                     ActiveBrowserPrompt::Associate {
+                        id,
                         id_key,
                         name_buf,
                         reply_tx,
-                    } => app.complete_browser_associate(id_key, name_buf, reply_tx),
+                    } => app.complete_browser_associate(id, id_key, name_buf, reply_tx),
                     ActiveBrowserPrompt::ApproveLogins {
                         origin,
                         candidates,

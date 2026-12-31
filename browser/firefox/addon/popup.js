@@ -18,7 +18,14 @@ const labels = {
 };
 const el = id => document.getElementById(id);
 const view = browser.runtime.connect({name:"status"});
-view.onMessage.addListener(state => {
+function showPairingId(id) {
+  const line = el("pairing-id");
+  line.hidden = !id;
+  line.textContent = id ? "Pairing ID · " + id : "";
+}
+view.onMessage.addListener(message => {
+  const state = typeof message === "string" ? message : message.state;
+  showPairingId(state === "connected" ? message.shortId : null);
   document.body.dataset.state = state;
   [el("badge").textContent,el("title").textContent,el("detail").textContent] = labels[state];
   el("mark").setAttribute("d", state==="connected" ? "M8 12l3 3 5-6" : "M8 12h8");
@@ -28,6 +35,7 @@ view.onMessage.addListener(state => {
   el("retry").hidden = ["approving","connecting"].includes(state);
 });
 view.onDisconnect.addListener(() => {
+  showPairingId(null);
   el("badge").textContent = "Offline";
   el("title").textContent = "Extension stopped";
   el("detail").textContent = "Reopen the popup to check the connection.";

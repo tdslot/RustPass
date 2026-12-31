@@ -6,7 +6,9 @@ Firefox starts the dedicated native host org.rustpass.firefox_lab with
 an extension ID allowlist. The proxy forwards messages to RustPass over
 its existing local IPC. No HTTP service or network connection is needed.
 Only the packaged popup can request pairing or a retry. It receives status
-labels only. The extension does not log or persist association secrets.
+labels and, only when connected, the first eight hex digits of the pairing
+ID for comparison with Vault settings. The Firefox hint only suggests a
+display name and does not establish client identity. The extension does not log or persist association secrets.
 
 Only the ephemeral public key exchange uses plaintext. The client uses
 TweetNaCl box with RustPass framing. It checks the exchange nonce and
