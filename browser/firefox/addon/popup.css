@@ -1,0 +1,17 @@
+* { box-sizing:border-box }
+body { margin:0; width:398px; background:#062823; color:#f0fff9; font:14px system-ui,sans-serif; --mint:#19f2ce }
+header,footer { display:flex; gap:8px; align-items:center; padding:14px 16px }
+header { font-weight:650; font-size:18px; letter-spacing:-.4px }
+small { margin-left:auto; font-size:12px; font-weight:500; letter-spacing:0; color:#c0dfd6 }
+small:before { content:""; display:inline-block; width:7px; height:7px; background:#ffc063; margin-right:6px; border-radius:50% }
+body[data-state=connected] small:before { background:var(--mint) }
+main { text-align:center; padding:28px; min-height:232px; background:#011b18; border-block:1px solid #215149 }
+h1 { font-size:18px; margin:12px 0 8px }
+svg { width:56px; padding:13px; background:#08483e; stroke:var(--mint); stroke-width:1.7; fill:none; border-radius:50%; stroke-linejoin:round; stroke-linecap:round }
+p,footer { font-size:13px; color:#add0c6; line-height:1.5 }
+p { margin:0 auto; max-width:300px }
+footer { justify-content:space-between; padding-block:8px }
+button { border:none; cursor:pointer; background:none; color:var(--mint); font:600 13px system-ui; padding:9px 12px; border-radius:8px }
+button:focus-visible { outline:2px solid white }
+button:hover { background:#08483e }
+#pair { margin-top:18px; background:var(--mint); color:#012821; padding:11px 24px }

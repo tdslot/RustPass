@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>RustPass Browser</title>
+<link rel="stylesheet" href="popup.css">
+<header><img src="icon.svg" alt="" width="32" height="32">RustPass
+  <small id="badge">Checking</small>
+</header>
+<main aria-live="polite">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6z"/><path id="mark" d="M8 12h8"/></svg>
+  <h1 id="title">Connecting to RustPass…</h1>
+  <p id="detail">Checking the local desktop connection.</p>
+  <button id="pair" hidden>Pair test vault</button>
+</main>
+<footer><span>Firefox lab · Test vaults only</span><button id="retry">Reconnect</button></footer>
+<script src="popup.js"></script>
+</html>

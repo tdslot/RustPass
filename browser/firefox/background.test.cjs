@@ -1,0 +1,129 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const nacl = require("./addon/nacl-fast.js");
+const flush = () => new Promise(resolve=>setImmediate(resolve));
+
+function harness() {
+  let time, callback, onView, onCommand, disconnect, saved, port;
+  const counts = {start:0, pair:0, verify:0};
+  const h = {hash:"a".repeat(64), states:[], commands:[], counts};
+  const event = fn=>({addListener:fn});
+  const runtime = {
+    id:"test", getURL:x=>x, onConnect:event(fn=>onView=fn),
+    connectNative:()=>port={onMessage:event(()=>{}),onDisconnect:event(fn=>disconnect=fn),disconnect(){}}
+  };
+  const rustPassChannel = ()=>({
+    async start(){counts.start++},
+    close(){},
+    async call(action,args){
+      h.commands.push(action);
+      if(h.fail) throw new Error("Proxy unavailable");
+      if(!h.hash)return {error:"Database not opened",errorCode:"1"};
+      const ok={success:"true",hash:h.hash};
+      if(action==="get-databasehash")return ok;
+      if(action==="associate"){
+        counts.pair++;
+        saved=args.key;
+        return {...ok,id:"1".repeat(32)};
+      }
+      assert.equal(action,"test-associate");
+      counts.verify++;
+      return {...ok,id:args.id,success:String(saved===args.key && !h.revoked)};
+    }
+  });
+  vm.runInNewContext(fs.readFileSync(__dirname+"/addon/background.js","utf8"),{
+    nacl,btoa,browser:{runtime},rustPassChannel,clearTimeout(){},
+    setTimeout(fn,ms){callback=fn;time=ms}
+  });
+  h.open=(url="popup.html")=>onView({name:"status",sender:{id:"test",url},disconnect(){h.denied=true},
+    onDisconnect:event(()=>{}),onMessage:event(fn=>onCommand=fn),postMessage:s=>h.states.push(s)});
+  h.tick=async()=>{callback();await flush()};
+  h.command=async cmd=>{onCommand(cmd);await flush()};
+  h.disconnect=()=>disconnect();
+  h.delay=()=>time;
+  h.state=()=>h.states.at(-1);
+  return h;
+}
+test("desktop restart, backoff, lock, switch and revocation",async()=>{
+  const h=harness();
+  h.open();await flush();
+  assert.equal(h.state(),"unpaired");
+  await h.command("pair");
+  assert.equal(h.state(),"connected");
+  h.fail=true;
+  await h.tick();
+  assert.equal(h.state(),"offline");
+  assert.equal(h.delay(),1000);
+  await h.tick();
+  assert.equal(h.delay(),2000);
+  h.fail=false;
+  await h.tick();
+  assert.equal(h.state(),"connected");
+  assert.equal(h.counts.start,3);
+  assert.equal(h.counts.verify,2);
+  h.hash=null;
+  await h.tick();
+  assert.equal(h.state(),"locked");
+  h.hash="b".repeat(64);
+  await h.tick();
+  assert.equal(h.state(),"switched");
+  assert.equal(h.counts.verify,2);
+  h.hash="a".repeat(64);
+  h.revoked=true;
+  await h.tick();
+  assert.equal(h.state(),"unpaired");
+  assert.equal(h.counts.pair,1);
+});
+test("popup sender restriction, no implicit pairing, disconnect recovery",async()=>{
+  const h=harness();
+  h.open("unexpected.html");await flush();
+  assert(h.denied);
+  h.open();await flush();
+  h.disconnect();
+  assert.equal(h.state(),"offline");
+  await h.tick();
+  assert.equal(h.state(),"unpaired");
+  assert(h.commands.every(a=>a==="get-databasehash"));
+});
+
+test("native timeout and disconnect during approval discard late replies",async()=>{
+  let onView, command, timeout, disconnected, deliver, attempts=0;
+  const states=[];
+  const event = fn=>({addListener:fn});
+  const runtime={
+    id:"test",getURL:x=>x,onConnect:event(fn=>onView=fn),
+    connectNative:()=>({
+      onDisconnect:event(fn=>disconnected=fn),
+      onMessage:event(fn=>deliver=fn),
+      disconnect(){},
+      postMessage({action}){
+        if(action==="get-databasehash" && ++attempts>1)
+          queueMicrotask(()=>deliver({hash:"a".repeat(64),success:"true"}));
+      }
+    })
+  };
+  const wait=[];
+  const rustPassChannel=(_,exchange)=>({async start(){},close(){},call:action=>exchange({action})});
+  vm.runInNewContext(fs.readFileSync(__dirname+"/addon/background.js","utf8"),{
+    nacl,btoa,browser:{runtime},rustPassChannel,clearTimeout(){},
+    setTimeout(fn,ms){if(ms===8000||ms===90000)timeout=fn;else wait.push(fn)}
+  });
+  onView({name:"status",sender:{id:"test",url:"popup.html"},onDisconnect:event(()=>{}),
+    onMessage:event(fn=>command=fn),postMessage:s=>states.push(s)});
+  await flush();
+  timeout();await flush();
+  assert.equal(states.at(-1),"offline");
+  wait.pop()();await flush();
+  assert.equal(states.at(-1),"unpaired");
+  command("pair");await flush();
+  assert.equal(states.at(-1),"approving");
+  const old=deliver;
+  disconnected();await flush();
+  wait.pop()();await flush();
+  old({id:"1".repeat(32),success:"true",hash:"a".repeat(64)});
+  await flush();
+  assert.equal(states.at(-1),"unpaired");
+  assert(!states.includes("connected"));
+});
