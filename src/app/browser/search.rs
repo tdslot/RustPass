@@ -111,6 +111,15 @@ impl Review {
     pub(super) fn target(&self) -> &str {
         &self.scope.target
     }
+    pub(super) fn can_fill_directly(&self, db: &Database) -> bool {
+        self.saved == self.target()
+            && crate::proxy::browser_connections(db)
+                .and_then(|map| {
+                    map.get(&self.scope.id)
+                        .map(|p| p.allow_search && p.quick_fill)
+                })
+                .unwrap_or(false)
+    }
     pub(super) fn approve(&self, db: &Database) -> Option<Value> {
         if Instant::now() >= self.deadline || !self.scope.valid(db) {
             return None;
@@ -147,9 +156,9 @@ mod tests {
         let req = json!({"keys":[{"id":"test","key":key}],"hash":database_hash(&db),
             "submitUrl":"https://other.example","url":format!("{PREFIX}{id}"),
             "title":"Orbit","savedOrigin":"https://example.org:8443"});
-        save_browser_pairing(&mut db, "test", "Firefox", &[7; 32], false);
+        save_browser_pairing(&mut db, "test", "Firefox", &[7; 32], false, false);
         assert!(Scope::parse(&db, &req).is_none());
-        save_browser_pairing(&mut db, "test", "Firefox", &[7; 32], true);
+        save_browser_pairing(&mut db, "test", "Firefox", &[7; 32], true, false);
         let scope = Scope::parse(&db, &req).unwrap();
         assert_eq!(
             scope.list(&db)["entries"],

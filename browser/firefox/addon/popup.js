@@ -28,7 +28,7 @@ const notes = {
   disabled:"Search is off. Pair again and enable search in RustPass.",
   unsupported:"Open a regular HTTPS site or the local test form, then reopen RustPass.",
   expired:"Page or connection changed. Reopen the popup.",
-  confirm:"Check both addresses in RustPass and choose Fill once or Deny.",
+  confirm:"Filling… If RustPass asks, check both addresses before approving.",
   cancelled:"No login filled. Reopen the popup to try again.",
   noform:"No single empty sign-in form found. Check the page and try again.",
   busy:"Checking connection. Try again in a moment.",

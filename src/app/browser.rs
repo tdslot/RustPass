@@ -76,6 +76,7 @@ enum ActiveBrowserPrompt {
         id_key: [u8; 32],
         name_buf: String,
         allow_search: Option<bool>,
+        quick_fill: bool,
         vault_hash: String,
         reply_tx: mpsc::SyncSender<Value>,
     },
@@ -326,6 +327,7 @@ impl RustPassApp {
                             .prompts
                             .push_back(ActiveBrowserPrompt::Associate {
                                 vault_hash,
+                                quick_fill: false,
                                 allow_search: (req.inner["rustPassBrowser"] == "firefox")
                                     .then_some(false),
                                 id_key,
@@ -363,6 +365,10 @@ impl RustPassApp {
                 if action == "get-database-entries" {
                     let _ = req.reply_tx.send(scope.list(db));
                 } else if let Some(review) = scope.select(db, &req.inner) {
+                    if review.can_fill_directly(db) {
+                        let _ = req.reply_tx.send(review.approve(db).unwrap_or(denied));
+                        return;
+                    }
                     self.browser
                         .prompts
                         .push_back(ActiveBrowserPrompt::FillOnce {
@@ -739,6 +745,7 @@ impl RustPassApp {
             ActiveBrowserPrompt::Associate {
                 name_buf,
                 allow_search,
+                quick_fill,
                 vault_hash,
                 ..
             } => {
@@ -774,6 +781,17 @@ impl RustPassApp {
                         if let Some(enabled) = allow_search {
                             ui.add_space(10.0);
                             ui.checkbox(enabled, t.browser_search_grant);
+                            if *enabled {
+                                ui.checkbox(quick_fill, t.browser_quick_fill);
+                                if *quick_fill {
+                                    ui.label(
+                                        RichText::new(t.browser_quick_warning)
+                                            .color(palette.warning),
+                                    );
+                                }
+                            } else {
+                                *quick_fill = false;
+                            }
                         }
                         ui.add_space(14.0);
                         ui.horizontal(|ui| {
@@ -790,6 +808,7 @@ impl RustPassApp {
                         id_key,
                         name_buf,
                         allow_search,
+                        quick_fill,
                         reply_tx,
                         ..
                     } = prompt
@@ -799,6 +818,7 @@ impl RustPassApp {
                             id_key,
                             name_buf,
                             allow_search.unwrap_or(false),
+                            quick_fill,
                             reply_tx,
                         );
                     }
@@ -1068,6 +1088,7 @@ impl RustPassApp {
         id_key: [u8; 32],
         name: String,
         allow_search: bool,
+        quick_fill: bool,
         reply_tx: mpsc::SyncSender<Value>,
     ) {
         let auto_save = self.settings.auto_save_on_change;
@@ -1080,7 +1101,7 @@ impl RustPassApp {
             } else {
                 name.trim().to_string()
             };
-            save_browser_pairing(db, &id, &clean_name, &id_key, allow_search);
+            save_browser_pairing(db, &id, &clean_name, &id_key, allow_search, quick_fill);
             let hash = database_hash(db);
             sess.mark_dirty();
             should_autosave = auto_save && sess.path.is_some();
@@ -1353,7 +1374,7 @@ mod tests {
         login.password = "synthetic".into();
         let id = login.uuid;
         db.root.entries.push(login);
-        save_browser_pairing(db, "lab", "Firefox", &[1; 32], true);
+        save_browser_pairing(db, "lab", "Firefox", &[1; 32], true, false);
         let key = base64::engine::general_purpose::STANDARD.encode([1; 32]);
         let mut inner = json!({"action":"get-database-entries","submitUrl":"http://127.0.0.1:8787",
             "keys":[{"id":"lab","key":key}],"hash":database_hash(db)});
@@ -1378,7 +1399,13 @@ mod tests {
         inner["title"] = json!("Orbit");
         inner["savedOrigin"] = inner["submitUrl"].clone();
         let (reply_tx, rx) = mpsc::sync_channel(1);
-        app.handle_decrypted_browser_request(IncomingBrowserRequest { inner, reply_tx }, &ctx);
+        app.handle_decrypted_browser_request(
+            IncomingBrowserRequest {
+                inner: inner.clone(),
+                reply_tx,
+            },
+            &ctx,
+        );
         assert!(rx.try_recv().is_err());
         for &lang in Language::ALL {
             app.settings.language = lang;
@@ -1393,6 +1420,32 @@ mod tests {
         let denied = rx.try_recv().unwrap();
         assert_eq!(denied["errorCode"], "7");
         assert!(denied.get("entries").is_none());
+        let db = app.active_session_mut().unwrap().db.as_mut().unwrap();
+        save_browser_pairing(db, "lab", "Firefox", &[1; 32], true, true);
+        for address in [
+            "http://127.0.0.1:8787",
+            "http://127.0.0.1:8788",
+            "http://localhost:8787",
+            "https://127.0.0.1:8787",
+        ] {
+            inner["submitUrl"] = json!(address);
+            let (reply_tx, rx) = mpsc::sync_channel(1);
+            app.handle_decrypted_browser_request(
+                IncomingBrowserRequest {
+                    inner: inner.clone(),
+                    reply_tx,
+                },
+                &ctx,
+            );
+            if address == "http://127.0.0.1:8787" {
+                assert_eq!(rx.try_recv().unwrap()["entries"][0]["login"], "test");
+                assert!(!app.browser.has_prompt());
+            } else {
+                assert!(rx.try_recv().is_err());
+                reply_rejected(app.browser.prompts.pop_front().unwrap());
+                assert_eq!(rx.try_recv().unwrap()["errorCode"], "7");
+            }
+        }
     }
 
     #[test]
@@ -1567,6 +1620,7 @@ mod tests {
                         id_key,
                         name_buf,
                         allow_search,
+                        quick_fill,
                         reply_tx,
                         ..
                     } => app.complete_browser_associate(
@@ -1574,6 +1628,7 @@ mod tests {
                         id_key,
                         name_buf,
                         allow_search.unwrap_or(false),
+                        quick_fill,
                         reply_tx,
                     ),
                     ActiveBrowserPrompt::ApproveLogins {

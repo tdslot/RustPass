@@ -176,6 +176,8 @@ struct StoredAssociation {
     key: String,
     #[serde(default)]
     allow_search: bool,
+    #[serde(default)]
+    quick_fill: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     created_at: Option<String>,
 }
@@ -221,7 +223,7 @@ pub fn load_vault_associations(db: &Database) -> HashMap<String, (String, [u8; 3
 
 /// Persists a browser extension association in `db.meta.custom_data`.
 pub fn save_vault_association(db: &mut Database, id: &str, name: &str, key: &[u8; 32]) {
-    save_browser_pairing(db, id, name, key, false);
+    save_browser_pairing(db, id, name, key, false, false);
 }
 
 pub(crate) fn search_allowed(db: &Database, id: &str, key: &str) -> bool {
@@ -240,6 +242,7 @@ pub(crate) fn save_browser_pairing(
     name: &str,
     key: &[u8; 32],
     allow_search: bool,
+    quick_fill: bool,
 ) {
     let mut map: HashMap<String, StoredAssociation> = db
         .meta
@@ -253,6 +256,7 @@ pub(crate) fn save_browser_pairing(
             name: name.to_string(),
             key: b64(key),
             allow_search,
+            quick_fill: allow_search && quick_fill,
             created_at: time::OffsetDateTime::now_utc()
                 .format(time::macros::format_description!(
                     "[year]-[month]-[day] [hour]:[minute] UTC"
@@ -270,6 +274,10 @@ pub(crate) fn save_browser_pairing(
 /// Display metadata only. Never keep the association key in the settings draft.
 #[derive(Deserialize)]
 pub(crate) struct BrowserConnection {
+    #[serde(default)]
+    pub allow_search: bool,
+    #[serde(default)]
+    pub quick_fill: bool,
     pub name: String,
     pub created_at: Option<String>,
 }
@@ -284,11 +292,12 @@ pub(crate) fn browser_connections(
 }
 
 /// Edit the current map so connections added while the dialog was open survive.
-pub(crate) fn revoke_browser_connections(
+pub(crate) fn update_browser_connections(
     db: &mut Database,
     ids: &std::collections::BTreeSet<String>,
+    changes: &std::collections::BTreeMap<String, bool>,
 ) {
-    if ids.is_empty() {
+    if ids.is_empty() && changes.is_empty() {
         return;
     }
     let Some(raw) = db.meta.custom_data.get_mut(BROWSER_ASSOC_KEY) else {
@@ -299,6 +308,13 @@ pub(crate) fn revoke_browser_connections(
         return;
     };
     map.retain(|id, _| !ids.contains(id));
+    for (id, enabled) in changes {
+        if let Some(item) = map.get_mut(id)
+            && item["allow_search"] == true
+        {
+            item["quick_fill"] = serde_json::Value::Bool(*enabled);
+        }
+    }
     if map.is_empty() {
         db.meta.custom_data.remove(BROWSER_ASSOC_KEY);
     } else if let Ok(updated) = serde_json::to_string(&map) {

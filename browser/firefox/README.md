@@ -53,7 +53,10 @@ email and a dummy password. Add another entry named Lab ESXi with URL
 https://other.example/. Save. Open http://127.0.0.1:8787/ and click the
 toolbar icon. Expect Orbit first. Select Fill and approve once in the
 desktop. The popup can close when focus moves. Check the two fields.
-Clear the form. Search for ESXi, choose Review, compare both origins and
+Clear the form. In Vault settings → Browsers enable **Fill matching sites
+without asking again in RustPass** for the paired ID, apply and save.
+Selecting Orbit should now fill directly. Sites with another scheme, host
+or port always require one-time review. Search for ESXi, choose Review, compare both origins and
 deny. The fields must stay empty. Repeat and navigate away before approval.
 Stop the local server with Ctrl+C.
 

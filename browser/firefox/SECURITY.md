@@ -11,7 +11,7 @@ ID for comparison with Vault settings. The Firefox hint only suggests a
 display name and does not establish client identity. The extension does not log or persist association secrets.
 With search enabled the popup additionally receives titles, UUIDs and
 sanitized origins. The selected login goes directly from the background
-script to a temporary isolated script after desktop approval. Page scripts
+script to a temporary isolated script after desktop authorization. Page scripts
 can read filled fields. Never submit real credentials.
 
 Only the ephemeral public key exchange uses plaintext. The client uses
@@ -42,7 +42,11 @@ See [the fork design](../../docs/firefox-search-fill.md). The new listing
 and UUID route require the per-pairing grant. This grant is independent of
 the legacy browser integration. Existing get-logins URL matching and its
 remembered permissions are unchanged. The client reports the target origin.
-A modified client can lie. Compare both addresses before every approval.
+A modified client can lie. Quick fill is a separate opt-in, off by default
+for existing and new pairings. It trusts that client to report both user
+intent and the exact origin. A compromised client with this grant could
+request credentials by reporting each saved origin. Use synthetic data only.
+Different origins always require one-time approval. Compare both addresses before every approval.
 The display name, browser hint and short ID are not identity proofs.
 
 The add-on never retries a fill. A closed popup may have an outstanding

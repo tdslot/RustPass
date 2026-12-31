@@ -1729,6 +1729,7 @@ pub struct DbSettingsModal {
     page: VaultPage,
     connections: Option<std::collections::BTreeMap<String, crate::proxy::BrowserConnection>>,
     revoked: Vec<(String, crate::proxy::BrowserConnection)>,
+    fill_changes: std::collections::BTreeMap<String, bool>,
     initial_tuning: (u64, u64, u32),
     pub open: bool,
     pub db_name: String,
@@ -1780,6 +1781,7 @@ impl DbSettingsModal {
         }
         self.connections = crate::proxy::browser_connections(db);
         self.revoked.clear();
+        self.fill_changes.clear();
         self.page = VaultPage::General;
         self.initial_tuning = self.tuning();
     }
@@ -1790,6 +1792,7 @@ impl DbSettingsModal {
 
     fn has_changes(&self, db: &Database) -> bool {
         !self.revoked.is_empty()
+            || !self.fill_changes.is_empty()
             || self.db_name != db.meta.database_name
             || self.db_description != db.meta.database_description
             || self.default_username != db.meta.default_username
@@ -1961,6 +1964,23 @@ impl DbSettingsModal {
                             .on_hover_text(id);
                     });
                 });
+                if connection.allow_search {
+                    let mut enabled = self
+                        .fill_changes
+                        .get(id)
+                        .copied()
+                        .unwrap_or(connection.quick_fill);
+                    if ui.checkbox(&mut enabled, t.browser_quick_fill).changed() {
+                        if enabled == connection.quick_fill {
+                            self.fill_changes.remove(id);
+                        } else {
+                            self.fill_changes.insert(id.clone(), enabled);
+                        }
+                    }
+                    if enabled && !connection.quick_fill {
+                        ui.label(RichText::new(t.browser_quick_warning).color(palette.warning));
+                    }
+                }
             });
         }
         if let Some(id) = remove {
@@ -2077,7 +2097,7 @@ impl DbSettingsModal {
 
     fn apply_to(&self, db: &mut Database) {
         let ids = self.revoked.iter().map(|(id, _)| id.clone()).collect();
-        crate::proxy::revoke_browser_connections(db, &ids);
+        crate::proxy::update_browser_connections(db, &ids, &self.fill_changes);
         db.meta.database_name.clone_from(&self.db_name);
         db.meta
             .database_description
@@ -2321,6 +2341,30 @@ mod tests {
             });
             output.textures_delta.clear();
         }
+    }
+
+    #[test]
+    fn vault_settings_quick_fill_is_per_pairing_and_requires_apply() {
+        let mut db = Database::new("Lab");
+        for id in ["first", "second"] {
+            crate::proxy::save_browser_pairing(&mut db, id, "Firefox", &[2; 32], true, false);
+        }
+        let mut draft = DbSettingsModal::default();
+        draft.load_from(&db);
+        draft.fill_changes.insert("first".into(), true);
+        assert!(draft.has_changes(&db));
+        draft.load_from(&db);
+        assert!(!draft.has_changes(&db));
+        assert!(!draft.connections.as_ref().unwrap()["first"].quick_fill);
+        draft.fill_changes.insert("first".into(), true);
+        draft.apply_to(&mut db);
+        draft.load_from(&db);
+        let connections = draft.connections.as_ref().unwrap();
+        assert!(connections["first"].quick_fill);
+        assert!(!connections["second"].quick_fill);
+        draft.fill_changes.insert("first".into(), false);
+        draft.apply_to(&mut db);
+        assert!(!crate::proxy::browser_connections(&db).unwrap()["first"].quick_fill);
     }
 
     #[test]
