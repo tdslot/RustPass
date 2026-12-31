@@ -174,6 +174,8 @@ pub const ENTRY_BROWSER_SETTINGS_KEY: &str = "KeePassXC-Browser Settings";
 struct StoredAssociation {
     name: String,
     key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    created_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -228,12 +230,56 @@ pub fn save_vault_association(db: &mut Database, id: &str, name: &str, key: &[u8
         StoredAssociation {
             name: name.to_string(),
             key: b64(key),
+            created_at: time::OffsetDateTime::now_utc()
+                .format(time::macros::format_description!(
+                    "[year]-[month]-[day] [hour]:[minute] UTC"
+                ))
+                .ok(),
         },
     );
     if let Ok(json) = serde_json::to_string(&map) {
         db.meta
             .custom_data
             .insert(BROWSER_ASSOC_KEY.to_string(), json);
+    }
+}
+
+/// Display metadata only. Never keep the association key in the settings draft.
+#[derive(Deserialize)]
+pub(crate) struct BrowserConnection {
+    pub name: String,
+    pub created_at: Option<String>,
+}
+
+pub(crate) fn browser_connections(
+    db: &Database,
+) -> Option<std::collections::BTreeMap<String, BrowserConnection>> {
+    match db.meta.custom_data.get(BROWSER_ASSOC_KEY) {
+        None => Some(Default::default()),
+        Some(raw) => serde_json::from_str(raw).ok(),
+    }
+}
+
+/// Edit the current map so connections added while the dialog was open survive.
+pub(crate) fn revoke_browser_connections(
+    db: &mut Database,
+    ids: &std::collections::BTreeSet<String>,
+) {
+    if ids.is_empty() {
+        return;
+    }
+    let Some(raw) = db.meta.custom_data.get_mut(BROWSER_ASSOC_KEY) else {
+        return;
+    };
+    let Ok(mut map) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw)
+    else {
+        return;
+    };
+    map.retain(|id, _| !ids.contains(id));
+    if map.is_empty() {
+        db.meta.custom_data.remove(BROWSER_ASSOC_KEY);
+    } else if let Ok(updated) = serde_json::to_string(&map) {
+        *raw = updated;
     }
 }
 
