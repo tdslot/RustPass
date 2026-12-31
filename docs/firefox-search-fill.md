@@ -25,7 +25,7 @@ Filter in the extension popup. Keep results out of page scripts and storage.
 
 A user click selects one listed UUID. Send encrypted get-logins with
 keepassxc://by-uuid/<uuid> and the current origin. Validate the association,
-vault, origin and selected entry again at approval. Quick fill is a separate per-pairing grant, off by default, which trusts
+vault, origin and selected entry again at approval. Quick fill is an explicit per-pairing grant (Pair & fill or Fill & remember) that trusts
 the client to report the exact scheme, host and effective port. With that
 grant a matching selection can return directly. Otherwise show the desktop
 user the entry title, saved origin and requested origin, with an explicit

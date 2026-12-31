@@ -120,6 +120,17 @@ impl Review {
                 })
                 .unwrap_or(false)
     }
+    pub(super) fn remember_matching(&self, db: &mut Database) -> Option<()> {
+        if self.saved != self.target() || !self.scope.valid(db) || Instant::now() >= self.deadline {
+            return None;
+        }
+        crate::proxy::update_browser_connections(
+            db,
+            &Default::default(),
+            &[(self.scope.id.clone(), true)].into(),
+        );
+        self.can_fill_directly(db).then_some(())
+    }
     pub(super) fn approve(&self, db: &Database) -> Option<Value> {
         if Instant::now() >= self.deadline || !self.scope.valid(db) {
             return None;
@@ -166,6 +177,17 @@ mod tests {
         );
         let mut review = scope.select(&db, &req).unwrap();
         assert_ne!(review.saved, review.target());
+        assert!(review.remember_matching(&mut db).is_none());
+        let mut exact = req.clone();
+        exact["submitUrl"] = exact["savedOrigin"].clone();
+        let direct = Scope::parse(&db, &exact)
+            .unwrap()
+            .select(&db, &exact)
+            .unwrap();
+        assert!(!direct.can_fill_directly(&db));
+        direct.remember_matching(&mut db).unwrap();
+        assert!(direct.can_fill_directly(&db));
+        assert!(!review.can_fill_directly(&db));
         assert_eq!(
             review.approve(&db).unwrap()["entries"][0]["login"],
             "example"

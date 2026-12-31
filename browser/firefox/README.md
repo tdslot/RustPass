@@ -26,9 +26,10 @@ Read SECURITY.md before pairing.
    refuses to overwrite existing files. Keep the executable at this path.
 4. Open Firefox → about:debugging#/runtime/this-firefox → Load Temporary
    Add-on → select addon/manifest.json. Open the toolbar popup. Click
-   **Pair test vault** once and check the search permission before approving in the RustPass desktop window.
-   This permission is off by default. Existing pairings need to be replaced
-   to grant it. Revoke unwanted associations in Vault settings → Browsers.
+   **Pair test vault**, then select **Pair & fill** once in RustPass for a
+   trusted extension. **Pair only** permits status checks without search.
+   Existing search-enabled pairings can use **Fill & remember** at the first
+   exact match. Revoke or adjust grants in Vault settings → Browsers.
    Pairing adds an association to the vault. Save the test vault before
    closing the GUI. The browser keeps its side in memory only.
 5. Lock the vault. Click **Unlock in RustPass** in the popup. The OS may only highlight the desktop icon. Unlock in RustPass. Quit and restart the GUI using the same
@@ -51,11 +52,9 @@ From the repository root run the following in a second terminal.
 Create an Orbit test entry with URL http://127.0.0.1:8787/, a synthetic
 email and a dummy password. Add another entry named Lab ESXi with URL
 https://other.example/. Save. Open http://127.0.0.1:8787/ and click the
-toolbar icon. Expect Orbit first. Select Fill and approve once in the
-desktop. The popup can close when focus moves. Check the two fields.
-Clear the form. In Vault settings → Browsers enable **Fill matching sites
-without asking again in RustPass** for the paired ID, apply and save.
-Selecting Orbit should now fill directly. Sites with another scheme, host
+toolbar icon. Expect Orbit first. Select Fill and check both fields.
+Clear the form and repeat. No desktop prompt should appear with Pair & fill.
+Sites with another scheme, host
 or port always require one-time review. Search for ESXi, choose Review, compare both origins and
 deny. The fields must stay empty. Repeat and navigate away before approval.
 Stop the local server with Ctrl+C.

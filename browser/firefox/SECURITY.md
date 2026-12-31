@@ -42,8 +42,9 @@ See [the fork design](../../docs/firefox-search-fill.md). The new listing
 and UUID route require the per-pairing grant. This grant is independent of
 the legacy browser integration. Existing get-logins URL matching and its
 remembered permissions are unchanged. The client reports the target origin.
-A modified client can lie. Quick fill is a separate opt-in, off by default
-for existing and new pairings. It trusts that client to report both user
+A modified client can lie. Quick fill requires an explicit Pair & fill,
+Fill & remember, or per-pairing settings choice. Previously granted search
+permissions alone never enable this mode. It trusts that client to report both user
 intent and the exact origin. A compromised client with this grant could
 request credentials by reporting each saved origin. Use synthetic data only.
 Different origins always require one-time approval. Compare both addresses before every approval.
