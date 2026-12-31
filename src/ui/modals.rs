@@ -1910,12 +1910,15 @@ impl DbSettingsModal {
             card_divider(ui, palette);
             let pending = self.revoked.contains(id);
             ui.push_id(id, |ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let row = egui::vec2(ui.available_width(), 42.0);
+                let layout = egui::Layout::right_to_left(egui::Align::Center);
+                ui.allocate_ui_with_layout(row, layout, |ui| {
                     let action = if pending { t.dbs_undo } else { t.dbs_revoke };
                     if settings_secondary(ui, action, palette) && !self.revoked.remove(id) {
                         self.revoked.insert(id.clone());
                     }
                     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
                         let name = semibold_text(&connection.name, 14.5);
                         let name = if pending {
                             name.strikethrough().color(palette.warning)
@@ -2241,6 +2244,37 @@ mod tests {
         assert!(!draft.has_changes(&db));
         draft.is_kdbx4 = true;
         assert!(draft.has_changes(&db));
+    }
+
+    #[test]
+    fn vault_settings_three_browsers_fit_without_scrolling() {
+        let ctx = egui::Context::default();
+        crate::ui::fonts::configure_fonts(&ctx);
+        let palette = crate::ui::themes::apply_theme(&ctx, crate::settings::ThemeChoice::RelayDark);
+        let mut db = Database::new("Demo");
+        for i in 0..3 {
+            crate::proxy::save_vault_association(
+                &mut db,
+                &format!("{i:032x}"),
+                &format!("Firefox-Browser-{i}"),
+                &[i; 32],
+            );
+        }
+        let mut draft = DbSettingsModal::default();
+        draft.load_from(&db);
+        for &lang in Language::ALL {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_max_size(egui::vec2(624.0, 368.0));
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                draft.connections_page(ui, &palette, texts(lang));
+                let size = ui.min_rect().size();
+                assert!(
+                    size.y <= 368.0 && size.x <= 625.0,
+                    "Browser list overflow {size:?}"
+                );
+            });
+            output.textures_delta.clear();
+        }
     }
 
     #[test]
