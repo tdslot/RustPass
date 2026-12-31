@@ -47,3 +47,14 @@ association and explicit vault preferences may survive a restart.
 Review endpoint authentication, OS IPC permissions, session lifetime,
 revocation, damaged metadata, focus changes, malicious forms and extension
 conflicts. Compare both extensions separately on the same test sites.
+
+## Related-origin experiment
+
+The response can include a related-site flag. It ranks an entry for review
+without revealing other saved addresses. A different origin can be used once
+or explicitly added to an entry in the desktop dialog. Approval adds the
+exact origin and an entry-specific marker, with a history snapshot. Never
+grant wildcard authority. See browser/firefox/SECURITY.md for scope.
+The form probe distinguishes a full login, username, password and TOTP.
+Each selection binds to the original document and controls. Only requested
+values are sent after approval. Separate steps require separate clicks.

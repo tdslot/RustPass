@@ -55,3 +55,20 @@ one-time request because desktop approval normally dismisses the popup.
 Deny in RustPass to cancel. The form script checks a per-document marker,
 the address and visible fields. These checks do not make a hostile page
 safe. Host authentication and maintainer review remain outstanding.
+
+## Related sites
+
+The desktop uses the bundled Public Suffix List (including private rules)
+for suggestions only. Sibling hosts may be controlled by different parties.
+A shared registrable domain never authorizes a fill. The approval dialog
+compares the exact origins and offers Fill once or an explicit entry edit.
+Add URL & fill saves a KP2A_URL plus an entry-scoped approval marker binding
+the primary and additional origins. This applies to all authorized pairings
+of that vault. A matching URL alone, a protected field, or a marker without
+the corresponding URL is insufficient. Removing a URL stops matching it,
+but restoring that exact URL can reactivate the marker.
+The legacy KeePassXC-Browser path is unchanged.
+
+For isolated login steps only the requested field goes to the form. TOTP
+is generated on demand in RustPass. The seed is never sent. A compromised
+authorized client could request each field separately. Use disposable data.

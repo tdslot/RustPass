@@ -29,13 +29,14 @@ async function listFor(view,c,pair) {
   if (result.success !== "true" || result.hash !== pair.hash || !Array.isArray(result.entries))
     return notify(view,"disabled");
   const token = crypto.randomUUID();
-  let documentId;
+  let documentId, field;
   try {
     const [frame] = await browser.scripting.executeScript({
       target:{tabId:tab.id,frameIds:[0]},func:rustPassForm,args:[origin,token,null]
     });
     if (!frame?.result || frame.frameId !== 0) throw new Error();
     documentId = frame.documentId;
+    field = frame.result;
   } catch { return notify(view,"unsupported"); }
   if (connection !== c || !views.has(view)) return;
   const entries = [];
@@ -44,16 +45,18 @@ async function listFor(view,c,pair) {
         typeof item.uuid !== "string" || !/^[a-f0-9-]{36}$/.test(item.uuid)) continue;
     const url = new URL(item.url);
     if (siteAllowed(url) && url.origin === item.url)
-      entries.push({uuid:item.uuid,title:item.title,url:url.origin});
+      entries.push({uuid:item.uuid,title:item.title,url:url.origin,related:item.related===true});
   }
-  selections.set(view,{tab,token,documentId,origin,entries});
-  notify(view,"entries",{origin,entries});
+  selections.set(view,{tab,token,documentId,origin,entries,field});
+  notify(view,"entries",{origin,entries,field});
 }
 
 async function fillSelection(view,uuid) {
   const session=selections.get(view), c=connection, pair=pairing;
   const item=session?.entries.find(entry=>entry.uuid===uuid);
   if (!item || !c || !pair || state!=="connected") return notify(view,"expired");
+  const {field} = session;
+  if (!["login","username","password","otp"].includes(field)) return notify(view,"noform");
   if (c.busy) return notify(view,"busy");
   c.busy=true;
   clearTimeout(timer);
@@ -77,17 +80,21 @@ async function fillSelection(view,uuid) {
     notify(view,"confirm");
     const reply=await c.channel.call("get-logins",{
       keys:[{id:pair.id,key:pair.key}],hash:pair.hash,submitUrl:origin,
-      url:"keepassxc://by-uuid/"+item.uuid,savedOrigin:item.url,title:item.title
+      url:"keepassxc://by-uuid/"+item.uuid,savedOrigin:item.url,title:item.title,field
     });
     if (reply.success!=="true" || reply.hash!==pair.hash || !Array.isArray(reply.entries) ||
         reply.entries.length!==1) return notify(view,"cancelled");
     const [entry]=reply.entries;
-    if (entry?.uuid!==uuid || typeof entry.login!=="string" ||
-        typeof entry.password!=="string" || !entry.password || !await valid())
+    if (entry?.uuid!==uuid || !await valid()) return notify(view,"expired");
+    const credentials={};
+    if (field==="username" || field==="login") credentials.login=entry.login;
+    if (field==="password" || field==="login") credentials.password=entry.password;
+    if (field==="otp") credentials.otp=entry.otp;
+    if (Object.values(credentials).some(value=>typeof value!=="string" || !value))
       return notify(view,"expired");
     const target = documentId ? {tabId:tab.id,documentIds:[documentId]} : {tabId:tab.id,frameIds:[0]};
     const [frame]=await browser.scripting.executeScript({target,func:rustPassForm,
-      args:[origin,token,{login:entry.login,password:entry.password}]});
+      args:[origin,token,credentials]});
     notify(view,frame?.result===true?"filled":"noform");
   } catch {
     notify(view,"expired");

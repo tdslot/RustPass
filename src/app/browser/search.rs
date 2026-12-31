@@ -22,6 +22,40 @@ fn origin(raw: &str) -> Option<String> {
     (address.len() <= 255).then_some(address)
 }
 
+// A shared registrable domain only suggests a review. It never grants access.
+fn related(saved: &str, target: &str) -> bool {
+    if saved == target {
+        return false;
+    }
+    let (Ok(a), Ok(b)) = (url::Url::parse(saved), url::Url::parse(target)) else {
+        return false;
+    };
+    if a.scheme() != b.scheme() {
+        return false;
+    }
+    let (Some(left), Some(right)) = (a.host_str(), b.host_str()) else {
+        return false;
+    };
+    if left == right {
+        return true;
+    }
+    if a.scheme() != "https" || a.domain().is_none() || b.domain().is_none() {
+        return false;
+    }
+    psl::domain_str(left).is_some_and(|base| Some(base) == psl::domain_str(right))
+}
+
+fn has_url(entry: &Entry, target: &str) -> bool {
+    entry
+        .additional_urls()
+        .any(|raw| origin(raw).as_deref() == Some(target))
+}
+
+// Imported KP2A_URL fields alone must not silently authorize a browser fill.
+fn grant_key(primary: &str, target: &str) -> String {
+    format!("RustPass-Fill-Origin|{primary}|{target}")
+}
+
 fn eligible(entry: &Entry, target: &str) -> Option<String> {
     let saved = origin(&entry.url)?;
     if entry.times.is_expired()
@@ -35,6 +69,15 @@ fn eligible(entry: &Entry, target: &str) -> Option<String> {
         if entry_origin_decision(entry, &normalized) == Some(false) {
             return None;
         }
+    }
+    if related(&saved, target)
+        && has_url(entry, target)
+        && entry
+            .custom_data
+            .get(&grant_key(&saved, target))
+            .is_some_and(|v| v == "1")
+    {
+        return Some(target.into());
     }
     Some(saved)
 }
@@ -71,7 +114,11 @@ impl Scope {
             .into_iter()
             .filter_map(|(_, e)| {
                 let saved = eligible(e, &self.target)?;
-                Some(json!({"title":e.title,"uuid":e.uuid.to_string(),"url":saved}))
+                let mut row = json!({"title":e.title,"uuid":e.uuid.to_string(),"url":saved});
+                if related(&saved, &self.target) {
+                    row["related"] = json!(true);
+                }
+                Some(row)
             })
             .collect();
         // Leave space for the encrypted envelope and native messaging framing.
@@ -90,7 +137,16 @@ impl Scope {
         if req["savedOrigin"] != saved || req["title"] != entry.title {
             return None;
         }
+        let field = match req.get("field").and_then(Value::as_str).unwrap_or("login") {
+            "login" => Field::Login,
+            "username" => Field::Username,
+            "password" => Field::Password,
+            "otp" => Field::Otp,
+            _ => return None,
+        };
         Some(Review {
+            field,
+            has_url: has_url(entry, &self.target),
             scope: self,
             id,
             saved,
@@ -100,7 +156,17 @@ impl Scope {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Field {
+    Login,
+    Username,
+    Password,
+    Otp,
+}
+
 pub(super) struct Review {
+    pub(super) field: Field,
+    pub(super) has_url: bool,
     scope: Scope,
     id: Uuid,
     pub(super) saved: String,
@@ -131,6 +197,29 @@ impl Review {
         );
         self.can_fill_directly(db).then_some(())
     }
+    pub(super) fn can_add_site(&self) -> bool {
+        related(&self.saved, self.target())
+    }
+
+    pub(super) fn add_site(&self, db: &mut Database) -> Option<()> {
+        if !self.can_add_site() || !self.scope.valid(db) || Instant::now() >= self.deadline {
+            return None;
+        }
+        let limit = db.meta.history_max_items;
+        let entry = db.root.find_entry_by_uuid_mut(self.id)?;
+        if eligible(entry, self.target())? != self.saved || entry.title != self.title {
+            return None;
+        }
+        entry.push_history_snapshot(limit);
+        if !has_url(entry, self.target()) {
+            entry.add_additional_url(self.target());
+        }
+        entry
+            .custom_data
+            .insert(grant_key(&self.saved, self.target()), "1".into());
+        entry.times.touch_modified();
+        Some(())
+    }
     pub(super) fn approve(&self, db: &Database) -> Option<Value> {
         if Instant::now() >= self.deadline || !self.scope.valid(db) {
             return None;
@@ -142,9 +231,21 @@ impl Review {
         if eligible(entry, self.target())? != self.saved || entry.title != self.title {
             return None;
         }
-        Some(json!({"success":"true","hash":self.scope.hash,"entries":[{
-            "uuid":self.id.to_string(),"login":entry.username,"password":entry.password.as_str()
-        }]}))
+        let mut row = json!({"uuid":self.id.to_string()});
+        if matches!(self.field, Field::Username | Field::Login) {
+            row["login"] = json!(entry.username);
+        }
+        if matches!(self.field, Field::Password | Field::Login) {
+            row["password"] = json!(entry.password.as_str());
+        }
+        if self.field == Field::Otp {
+            let config = crate::totp::TotpConfig::from_entry(entry).ok()?;
+            if config.is_hotp() {
+                return None;
+            }
+            row["otp"] = json!(config.generate_now().ok()?.0);
+        }
+        Some(json!({"success":"true","hash":self.scope.hash,"entries":[row]}))
     }
 }
 
@@ -153,6 +254,92 @@ mod tests {
     use super::*;
     use crate::proxy::{BROWSER_ASSOC_KEY, save_browser_pairing};
     use base64::Engine as _;
+
+    #[test]
+    fn related_sites_are_suggestions_only() {
+        for (a, b) in [
+            ("https://github.com", "https://login.github.com"),
+            ("https://accounts.example.co.uk", "https://id.example.co.uk"),
+            ("http://127.0.0.1:8787", "http://127.0.0.1:8788"),
+        ] {
+            assert!(related(a, b));
+        }
+        for (a, b) in [
+            ("https://github.com", "https://github.com"),
+            ("https://github.com", "https://github.com.evil.example"),
+            ("https://github.com", "https://fakegithub.com"),
+            ("https://one.github.io", "https://two.github.io"),
+            ("https://one.co.uk", "https://two.co.uk"),
+            ("https://127.0.0.1", "https://127.0.0.2"),
+            ("https://localhost", "http://localhost"),
+        ] {
+            assert!(!related(a, b));
+        }
+    }
+
+    #[test]
+    fn approved_additional_url_roundtrip_and_field_minimization() {
+        let mut db = Database::new("Lab");
+        let mut entry = Entry::new("Orbit");
+        entry.url = "https://example.org/login?session=ignored".into();
+        entry.username = "tester".into();
+        entry.password = "synthetic".into();
+        entry.otp = Some("otpauth://totp/Lab?secret=JBSWY3DPEHPK3PXP".into());
+        let id = entry.uuid;
+        let primary = entry.url.clone();
+        let target = "https://auth.example.org";
+        db.root.entries.push(entry);
+        save_browser_pairing(&mut db, "test", "Firefox", &[7; 32], true, true);
+        let key = base64::engine::general_purpose::STANDARD.encode([7; 32]);
+        let mut req = json!({"keys":[{"id":"test","key":key}],"hash":database_hash(&db),
+            "submitUrl":target,"url":format!("{PREFIX}{id}"),"title":"Orbit","savedOrigin":"https://example.org","field":"otp"});
+        let scope = Scope::parse(&db, &req).unwrap();
+        assert_eq!(scope.list(&db)["entries"][0]["related"], true);
+        let review = scope.select(&db, &req).unwrap();
+        assert!(!review.can_fill_directly(&db));
+        assert!(review.can_add_site());
+        assert!(!review.has_url);
+        let result = review.approve(&db).unwrap();
+        let otp = &result["entries"][0];
+        assert_eq!(otp.as_object().unwrap().len(), 2);
+        assert_eq!(otp["otp"].as_str().unwrap().len(), 6);
+        assert!(db.root.entries[0].additional_urls().next().is_none());
+        review.add_site(&mut db).unwrap();
+        assert!(review.add_site(&mut db).is_none());
+        let creds = crate::crypto::kdf::MasterCredentials::with_password("synthetic-test");
+        let bytes = db.to_kdbx_bytes(&creds).unwrap();
+        let mut db = Database::from_kdbx_bytes(&bytes, &creds).unwrap();
+        assert_eq!(db.root.entries[0].url, primary);
+        assert_eq!(
+            db.root.entries[0].additional_urls().collect::<Vec<_>>(),
+            [target]
+        );
+        assert_eq!(db.root.entries[0].history.len(), 1);
+        req["savedOrigin"] = json!(target);
+        for (field, output) in [("username", "login"), ("password", "password")] {
+            req["field"] = json!(field);
+            let scope = Scope::parse(&db, &req).unwrap();
+            let review = scope.select(&db, &req).unwrap();
+            assert!(review.can_fill_directly(&db));
+            let result = review.approve(&db).unwrap();
+            let row = &result["entries"][0];
+            assert!(row[output].is_string());
+            assert_eq!(row.as_object().unwrap().len(), 2);
+        }
+        let entry = &mut db.root.entries[0];
+        entry.custom_data.clear();
+        assert_eq!(eligible(entry, target).unwrap(), "https://example.org");
+        req["savedOrigin"] = json!("https://example.org");
+        let review = Scope::parse(&db, &req).unwrap().select(&db, &req).unwrap();
+        assert!(review.has_url);
+        review.add_site(&mut db).unwrap();
+        assert_eq!(db.root.entries[0].additional_urls().count(), 1);
+        db.root.entries[0].custom_attributes.clear();
+        assert_eq!(
+            eligible(&db.root.entries[0], target).unwrap(),
+            "https://example.org"
+        );
+    }
 
     #[test]
     fn firefox_search_requires_grant_and_rechecks_selection() {

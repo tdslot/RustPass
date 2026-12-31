@@ -701,6 +701,7 @@ impl RustPassApp {
                 }
                 ctx.request_repaint_after(review.deadline - now);
                 let matching = review.saved == review.target();
+                let mut add_site = false;
                 let mut remember = false;
                 let mut allow = false;
                 let mut deny = false;
@@ -712,6 +713,12 @@ impl RustPassApp {
                     &palette,
                     |ui| {
                         ui.add(egui::Label::new(RichText::new(&review.title).strong()).truncate());
+                        ui.label(match review.field {
+                            search::Field::Login => t.browser_login_fields,
+                            search::Field::Username => t.browser_username_only,
+                            search::Field::Password => t.browser_password_only,
+                            search::Field::Otp => t.browser_otp_only,
+                        });
                         if matching {
                             ui.label(RichText::new(review.target()).monospace());
                             ui.label(t.browser_remember_scope);
@@ -725,6 +732,9 @@ impl RustPassApp {
                                 egui::Label::new(RichText::new(review.target()).monospace()).wrap(),
                             );
                             ui.label(RichText::new(t.browser_mismatch).color(palette.warning));
+                            if review.can_add_site() {
+                                ui.label(t.browser_add_url_hint);
+                            }
                         }
                         ui.add_space(12.0);
                         ui.horizontal_wrapped(|ui| {
@@ -736,6 +746,16 @@ impl RustPassApp {
                                 remember = ui
                                     .add(primary_button(t.browser_fill_remember, &palette))
                                     .clicked();
+                            } else if review.can_add_site() {
+                                allow = ui
+                                    .add(secondary_button(t.browser_fill_once, &palette))
+                                    .clicked();
+                                let caption = if review.has_url {
+                                    t.browser_trust_url
+                                } else {
+                                    t.browser_add_url
+                                };
+                                add_site = ui.add(primary_button(caption, &palette)).clicked();
                             } else {
                                 allow = ui
                                     .add(primary_button(t.browser_fill_once, &palette))
@@ -746,7 +766,7 @@ impl RustPassApp {
                 );
                 if deny || dismissed {
                     reply_rejected(prompt);
-                } else if allow || remember {
+                } else if allow || remember || add_site {
                     let mut save = false;
                     let result = self
                         .active_session_mut()
@@ -755,6 +775,10 @@ impl RustPassApp {
                             let result = review.approve(db)?;
                             if remember {
                                 review.remember_matching(db)?;
+                            } else if add_site {
+                                review.add_site(db)?;
+                            }
+                            if remember || add_site {
                                 session.mark_dirty();
                                 save = session.path.is_some();
                             }

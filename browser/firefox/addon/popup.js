@@ -30,7 +30,7 @@ const notes = {
   expired:"Page or connection changed. Reopen the popup.",
   confirm:"Filling… If RustPass asks, check the site before approving.",
   cancelled:"No login filled. Reopen the popup to try again.",
-  noform:"No single empty sign-in form found. Check the page and try again.",
+  noform:"No supported empty login field found. Reopen the popup after the next step loads.",
   busy:"Checking connection. Try again in a moment.",
   filled:"Login filled. Check the fields before signing in."
 };
@@ -47,10 +47,10 @@ function renderMatches() {
   const query = el("query").value.trim().toLowerCase();
   const here = entry => entry.url === listing.origin;
   const rows = listing.entries.filter(entry => query
-    ? [entry.title,entry.url].some(value=>value.toLowerCase().includes(query)) : here(entry));
+    ? [entry.title,entry.url].some(value=>value.toLowerCase().includes(query)) : here(entry) || entry.related);
   rows.sort((a,b)=>Number(here(b))-Number(here(a)) || a.title.localeCompare(b.title));
   el("matches").textContent = rows.length
-    ? (query ? "Vault results" : "This site") + " · " + rows.length
+    ? (query ? "Vault results" : rows.some(e=>e.related) ? "This site and related logins" : "This site") + " · " + rows.length
     : query ? "No results" : "No matches here. Search by title or host.";
   const container = el("results");
   container.textContent = "";
@@ -62,7 +62,8 @@ function renderMatches() {
     const address = document.createElement("span");
     address.textContent = entry.url;
     const action = document.createElement("b");
-    action.textContent = here(entry) ? "Fill" : "Review";
+    const fill = {otp:"Fill code",username:"Fill username",password:"Fill password"}[listing.field] || "Fill";
+    action.textContent = here(entry) ? fill : entry.related ? "Review URL" : "Review";
     row.append(name,address,action);
     row.onclick = event => {
       if (event.isTrusted) view.postMessage({fill:entry.uuid});

@@ -54,8 +54,7 @@ email and a dummy password. Add another entry named Lab ESXi with URL
 https://other.example/. Save. Open http://127.0.0.1:8787/ and click the
 toolbar icon. Expect Orbit first. Select Fill and check both fields.
 Clear the form and repeat. No desktop prompt should appear with Pair & fill.
-Sites with another scheme, host
-or port always require one-time review. Search for ESXi, choose Review, compare both origins and
+Unapproved origins always require review. Search for ESXi, choose Review, compare both origins and
 deny. The fields must stay empty. Repeat and navigate away before approval.
 Stop the local server with Ctrl+C.
 
@@ -86,3 +85,21 @@ after opening the toolbar popup.
 The manifest allows only the lab extension ID at the native host.
 Vendored addon/nacl-fast.js and addon/LICENSE come from tweetnacl 1.0.3
 (unmodified npm package). See SECURITY.md for limits.
+
+## Additional sites and separate steps
+
+Keep the first test server running and start the same demo on another port.
+
+    python3 -m http.server 8788 --bind 127.0.0.1 --directory browser/firefox/demo
+
+At http://127.0.0.1:8788/ select Orbit → Review URL. Fill once leaves
+the entry unchanged. Add URL & fill writes the exact origin as a KP2A_URL
+attribute on the same entry and records the approval. Save the vault.
+Reopen the popup on port 8788. Orbit should now be an exact match.
+Remove the additional URL in the entry editor to stop matching it.
+
+For separate steps use /username.html, /password.html and /otp.html on
+either server. Open the popup on each step. Use a synthetic TOTP in Orbit
+for the last one. The demo never submits. The lab supports one visible
+autocomplete=username, current-password or one-time-code control per step.
+No HOTP, SMS retrieval, split-code widgets or auto-submit.
