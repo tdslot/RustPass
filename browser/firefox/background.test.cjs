@@ -30,6 +30,7 @@ function harness() {
       }
       assert.equal(action,"test-associate");
       counts.verify++;
+      if(h.verifyReply) return h.verifyReply({...ok,id:args.id});
       return {...ok,id:args.id,success:String(saved===args.key && !h.revoked)};
     }
   });
@@ -73,7 +74,9 @@ test("desktop restart, backoff, lock, switch and revocation",async()=>{
   h.hash="a".repeat(64);
   h.revoked=true;
   await h.tick();
-  assert.equal(h.state(),"unpaired");
+  assert.equal(h.state(),"rejected");
+  await h.tick();
+  assert.equal(h.state(),"rejected");
   assert.equal(h.counts.pair,1);
 });
 test("popup sender restriction, no implicit pairing, disconnect recovery",async()=>{
@@ -127,3 +130,32 @@ test("native timeout and disconnect during approval discard late replies",async(
   assert.equal(states.at(-1),"unpaired");
   assert(!states.includes("connected"));
 });
+
+for (const [name, reply, expected] of [
+  ["lock", () => ({error:"Database not opened", errorCode:"1"}), "locked"],
+  ["shutdown", () => ({error:"RustPass browser server stopped", errorCode:"1"}), "invalid"],
+  ["cancel", () => ({error:"RustPass cancelled the request", errorCode:"7"}), "invalid"],
+  ["vault switch", r => ({...r,hash:"b".repeat(64),success:"false"}), "switched"],
+  ["wrong id", r => ({...r,id:"2".repeat(32),success:"false"}), "invalid"],
+  ["missing status", r => ({id:r.id,hash:r.hash}), "invalid"]
+]) {
+  test(name + " between vault check and association check preserves session", async () => {
+    const h = harness();
+    h.open();
+    await flush();
+    await h.command("pair");
+    assert.equal(h.state(),"connected");
+    h.verifyReply = reply;
+    await h.tick();
+    assert.equal(h.state(),expected);
+    h.disconnect();
+    h.hash = null;
+    await h.tick();
+    assert.equal(h.state(),"locked");
+    h.verifyReply = undefined;
+    h.hash = "a".repeat(64);
+    await h.tick();
+    assert.equal(h.state(),"connected");
+    assert.equal(h.counts.pair,1);
+  });
+}

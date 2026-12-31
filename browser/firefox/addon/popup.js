@@ -9,6 +9,7 @@ const labels = {
   connecting:["Checking","Connecting to RustPass…","Checking the local desktop connection."],
   offline:["Offline","Waiting for RustPass","Check the native host and enable browser integration in RustPass. The extension will retry automatically."],
   locked:["Connected · Locked","Open or unlock a test vault","Use the RustPass desktop app. This panel updates automatically."],
+  rejected:["Rejected · P1","Vault rejected this pairing","The active vault did not accept the saved pairing. Check the vault file and whether the last save succeeded before pairing again."],
   unpaired:["Unpaired","Pair a disposable test vault","Approval adds a browser association to the active vault. Use an empty test vault only. Pairing lasts for this browser session."],
   approving:["Waiting","Confirm in RustPass","Check the active test vault before approving. You can cancel in the desktop app."],
   switched:["Vault changed","Different vault selected","Switch back to your paired test vault."],
@@ -20,7 +21,7 @@ view.onMessage.addListener(state => {
   document.body.dataset.state = state;
   [el("badge").textContent,el("title").textContent,el("detail").textContent] = labels[state];
   el("mark").setAttribute("d", state==="connected" ? "M8 12l3 3 5-6" : "M8 12h8");
-  el("pair").hidden = state !== "unpaired";
+  el("pair").hidden = !["unpaired", "rejected"].includes(state);
   el("retry").hidden = ["approving","connecting"].includes(state);
 });
 view.onDisconnect.addListener(() => {

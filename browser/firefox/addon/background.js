@@ -3,7 +3,7 @@
 const host = "org.rustpass.firefox_lab";
 const views = new Set();
 let connection, pairing, timer, retry = 1000, state = "connecting";
-let currentHash;
+let currentHash, rejectedHash;
 function update(next) {
   state = next;
   for (const view of views) {
@@ -84,17 +84,33 @@ async function poll(pair) {
         update("unpaired");
         return;
       }
+      rejectedHash = undefined;
       pairing = {hash, id:r.id, key};
     }
-    if (!pairing) update("unpaired");
+    if (!pairing) update(rejectedHash === hash ? "rejected" : "unpaired");
     else if (pairing.hash !== hash) update("switched");
     else {
       const {id,key} = pairing;
       const r = await c.channel.call("test-associate", {id,key});
-      if (r.hash !== hash || r.id !== id || r.success !== "true") {
+      // The active vault can change or close between these two requests.
+      // Only an explicit negative reply for this vault and ID revokes the key.
+      if (r.error === "Database not opened" && r.errorCode === "1") {
+        currentHash = undefined;
+        update("locked");
+      } else if (r.error || r.errorCode || r.id !== id ||
+                 typeof r.hash !== "string" || !/^[a-f0-9]{64}$/.test(r.hash) ||
+                 !["true", "false"].includes(r.success)) {
+        throw new Error("Association check interrupted");
+      } else if (r.hash !== hash) {
+        currentHash = undefined;
+        update("switched");
+      } else if (r.success === "false") {
+        rejectedHash = hash;
         pairing = undefined;
-        update("unpaired");
-      } else update("connected");
+        update("rejected");
+      } else {
+        update("connected");
+      }
     }
   } catch {
     drop(c, stage);
@@ -117,7 +133,7 @@ browser.runtime.onConnect.addListener(view => {
   views.add(view);
   view.onDisconnect.addListener(() => views.delete(view));
   view.onMessage.addListener(cmd => {
-    if (cmd === "pair" && state === "unpaired") poll(true);
+    if (cmd === "pair" && ["unpaired", "rejected"].includes(state)) poll(true);
     if (cmd === "retry" && !connection?.busy) {
       if (connection) drop(connection);
       update("connecting");
