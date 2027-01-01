@@ -106,8 +106,14 @@ async function listFor(view,c,pair) {
   if (!inline) entries.sort((a,b)=>a.title.localeCompare(b.title));
   prioritizeStep(tab.id,origin,pair,field,entries);
   if (connection!==c || !views.has(view)) return;
-  selections.set(view,{tab,token,documentId,origin,entries,field,hints,manual,inline});
-  notify(view,"entries",{origin,entries,field});
+  const session={tab,token,documentId,origin,entries,field,hints,manual,inline};
+  let save;
+  if (!inline && typeof saveOptions==="function") {
+    save=await saveOptions(session,pair).catch(()=>undefined);
+    if (connection!==c || !views.has(view)) return;
+  }
+  selections.set(view,session);
+  notify(view,"entries",{origin,entries,field,save});
 }
 
 async function fillSelection(view,uuid) {

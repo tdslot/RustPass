@@ -18,6 +18,17 @@
     <input id="query" type="search" placeholder="Search test vault" aria-label="Search test vault" autocomplete="off" spellcheck="false">
     <div id="matches"></div>
     <div id="results"></div>
+    <div id="save-tools" hidden>
+      <button id="save-demo" hidden>Review login from test form</button>
+      <button id="new-login">+ Save or update login</button>
+      <div id="editor" hidden>
+        <label>Username<input id="save-user" autocomplete="off" spellcheck="false" maxlength="256"></label>
+        <label>Password<input id="save-password" type="password" autocomplete="off" maxlength="4096"></label>
+        <button id="cancel-save">Cancel</button>
+        <button id="review">Review in RustPass</button>
+      </div>
+      <button id="mute-save">Never suggest for this site</button>
+    </div>
   </section>
   <p id="notice" hidden></p>
   <button id="unlock" hidden>Unlock in RustPass</button>

@@ -42,3 +42,9 @@ body[data-state=connected] main svg { display:none }
 #settings p{margin:0;max-width:none}
 select{font:inherit;color:inherit;background:#062823;border:1px solid #387266;padding:7px 12px;border-radius:7px}
 #forget,#check,#back{padding-left:0}
+
+#save-tools{border-top:1px solid #215149;margin-top:12px;padding-top:8px}
+#save-tools label{display:block;text-align:left;margin:8px 0;color:#c0dfd6}
+#editor input{width:100%;margin-top:4px;padding:9px 10px;color:inherit;font:inherit;background:#062823;border:1px solid #37665c;border-radius:8px}
+#save-demo,#review{background:var(--mint);color:#012821}
+#mute-save{color:#b4cec8;font-size:12px;display:block;margin:auto}

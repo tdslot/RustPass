@@ -25,6 +25,9 @@ function showPairingId(id) {
   line.textContent = id ? "Pairing ID · " + id : "";
 }
 const notes = {
+  reviewing:"Check the account and destination group in RustPass.",
+  received:"Sent to RustPass. Check the desktop window. Unchanged or ambiguous logins are skipped.",
+  saveError:"Unable to review. Reopen the popup and check the test login.",
   limit:"The test vault exceeds the listing size limit.",
   disabled:"Search is off. Choose Pair & fill when pairing in RustPass.",
   unsupported:"Open a regular HTTPS site or the local test form, then reopen RustPass.",
@@ -37,7 +40,33 @@ const notes = {
 };
 const preview=globalThis.rustPassCountdown();
 let listing;
+function closeEditor() {
+  el("save-user").value = el("save-password").value = "";
+  el("editor").hidden = true;
+  el("new-login").hidden = false;
+}
+el("new-login").onclick = () => {
+  el("editor").hidden = false;
+  el("new-login").hidden = true;
+  el("save-user").focus();
+};
+el("cancel-save").onclick = closeEditor;
+el("review").onclick = event => {
+  if (!event.isTrusted || !listing?.save) return;
+  const login=el("save-user").value, password=el("save-password").value;
+  if (!login.trim() || !password) return;
+  view.postMessage({reviewLogin:"manual",login,password});
+  closeEditor();
+};
+el("save-demo").onclick = event => {
+  if (event.isTrusted && listing?.save?.demo) view.postMessage({reviewLogin:"demo"});
+};
+el("mute-save").onclick = event => {
+  if (event.isTrusted && listing?.save) view.postMessage({savePreference:listing.save.muted?"resume":"mute"});
+};
 function clearSearch() {
+  closeEditor();
+  el("save-tools").hidden = true;
   preview.reset();
   listing = undefined;
   el("query").value = "";
@@ -85,7 +114,11 @@ view.onMessage.addListener(message => {
   if (message.event) {
     el("title").hidden = el("detail").hidden = true;
     if (message.event === "entries") {
+      closeEditor();
       listing = message;
+      el("save-tools").hidden = !message.save;
+      el("save-demo").hidden = !message.save?.demo || message.save.muted;
+      el("mute-save").textContent = message.save?.muted ? "Resume suggestions for this site" : "Never suggest for this site";
       el("search").hidden = false;
       el("notice").hidden = true;
       el("site").textContent = listing.origin;
@@ -147,6 +180,7 @@ if(browser.storage){
     }
   }
   function settings(open){
+    if(open) closeEditor();
     el("settings").hidden=!open;
     el("home").hidden=open;
     el("settings-toggle").setAttribute("aria-expanded",String(open));

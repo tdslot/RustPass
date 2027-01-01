@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'none'; base-uri 'none'">
 <title>Orbit · RustPass test form</title>
 <style>
 *{box-sizing:border-box}
@@ -21,7 +21,10 @@ button{padding:10px;width:100%;background:#19f2ce;color:#011b18;cursor:pointer;f
 <form method="post" autocomplete="off">
 <label>Email<input type="email" autocomplete="username"></label>
 <label>Password<input type="password" autocomplete="current-password"></label>
+<button type="button" id="success">Simulate successful sign-in</button>
+<p id="result" role="status"></p>
 <button type="reset">Clear fields</button>
 </form>
 </main>
+<script src="result.js"></script>
 </html>

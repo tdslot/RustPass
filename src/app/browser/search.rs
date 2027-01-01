@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 pub(super) const PREFIX: &str = "keepassxc://by-uuid/";
 
-fn origin(raw: &str) -> Option<String> {
+pub(super) fn origin(raw: &str) -> Option<String> {
     let url = url::Url::parse(raw).ok()?;
     if !url.username().is_empty()
         || url.password().is_some()
@@ -23,7 +23,7 @@ fn origin(raw: &str) -> Option<String> {
 }
 
 // A shared registrable domain only suggests a review. It never grants access.
-fn related(saved: &str, target: &str) -> bool {
+pub(super) fn related(saved: &str, target: &str) -> bool {
     if saved == target {
         return false;
     }
@@ -45,7 +45,7 @@ fn related(saved: &str, target: &str) -> bool {
     psl::domain_str(left).is_some_and(|base| Some(base) == psl::domain_str(right))
 }
 
-fn has_url(entry: &Entry, target: &str) -> bool {
+pub(super) fn has_url(entry: &Entry, target: &str) -> bool {
     entry
         .additional_urls()
         .any(|raw| origin(raw).as_deref() == Some(target))
@@ -107,7 +107,7 @@ impl Scope {
         };
         scope.valid(db).then_some(scope)
     }
-    fn valid(&self, db: &Database) -> bool {
+    pub(super) fn valid(&self, db: &Database) -> bool {
         self.hash == database_hash(db) && search_allowed(db, &self.id, &self.key)
     }
     pub(super) fn list(&self, db: &Database) -> Value {

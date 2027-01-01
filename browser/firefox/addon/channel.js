@@ -39,7 +39,7 @@ function rustPassChannel(nacl, exchange) {
     }
   }
   async function call(action, args = {}) {
-    check(!closed && shared && ["get-databasehash","test-associate","associate","get-database-entries","get-logins"].includes(action));
+    check(!closed && shared && ["get-databasehash","test-associate","associate","rustpass-review-login","get-database-entries","get-logins"].includes(action));
     const nonce = nacl.randomBytes(24);
     const text = new TextEncoder().encode(JSON.stringify({...args, action}));
     const cipher = nacl.box.after(text, nonce, shared);

@@ -2,6 +2,7 @@
 //! user authorization popups for extension association, credential access, and login saving.
 
 mod search;
+mod save;
 use super::RustPassApp;
 use crate::i18n::{fill, texts};
 use crate::model::{Entry, ProtectedString};
@@ -84,6 +85,7 @@ enum ActiveBrowserPrompt {
         candidates: Vec<LoginCandidate>,
         reply_tx: mpsc::SyncSender<Value>,
     },
+    SmartSave(Box<save::Review>),
     SaveLogin {
         url: String,
         login: String,
@@ -203,6 +205,7 @@ impl BrowserServerState {
 
 fn reply_rejected(prompt: ActiveBrowserPrompt) {
     let reply_tx = match prompt {
+        ActiveBrowserPrompt::SmartSave(_) => return,
         ActiveBrowserPrompt::Associate { reply_tx, .. }
         | ActiveBrowserPrompt::FillOnce { reply_tx, .. }
         | ActiveBrowserPrompt::ApproveLogins { reply_tx, .. }
@@ -493,6 +496,38 @@ impl RustPassApp {
                         })
                     });
                 let _ = req.reply_tx.send(resp);
+            }
+            "rustpass-review-login" => {
+                let Some(session) = self.active_session() else {
+                    let _ = req.reply_tx.send(json!({"error":"Database not opened","errorCode":"1"}));
+                    return;
+                };
+                let Some(db) = session.db.as_ref() else {
+                    let _ = req.reply_tx.send(json!({"error":"Database not opened","errorCode":"1"}));
+                    return;
+                };
+                let Some(scope) = search::Scope::parse(db, &req.inner) else {
+                    let _ = req.reply_tx.send(json!({"error":"Review unavailable","errorCode":"8"}));
+                    return;
+                };
+                // Acknowledge before inspecting the account. Never report whether a
+                // proposed password matched, was changed, or was refused by the user.
+                let ack = json!({"received":true, "hash":database_hash(db)});
+                if req.reply_tx.send(ack).is_err() {
+                    return;
+                }
+                if self.browser.prompts.iter().any(|p| matches!(p, ActiveBrowserPrompt::SmartSave(_))) {
+                    self.status_message = "Finish the pending login review first.".into();
+                    return;
+                }
+                let Some(review) = save::Review::prepare(db, session.id, scope, &req.inner) else {
+                    self.status_message = "Login unchanged or unavailable. Check the entry in RustPass.".into();
+                    return;
+                };
+                self.browser.prompts.push_back(ActiveBrowserPrompt::SmartSave(Box::new(review)));
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                    egui::UserAttentionType::Informational,
+                ));
             }
             "set-login" => {
                 let Some(db) = self.active_session().and_then(|s| s.db.as_ref()) else {
@@ -930,6 +965,53 @@ impl RustPassApp {
                     }
                 } else if deny || dismissed {
                     reply_rejected(prompt);
+                } else {
+                    self.browser.prompts.push_front(prompt);
+                }
+            }
+            ActiveBrowserPrompt::SmartSave(review) => {
+                let live = self.active_session().is_some_and(|session| {
+                    session.db.as_ref().is_some_and(|db| review.live(db, session.id))
+                });
+                if !live {
+                    reply_rejected(prompt);
+                    return;
+                }
+                ctx.request_repaint_after(review.deadline.saturating_duration_since(std::time::Instant::now()));
+                let mut accept = false;
+                let mut deny = false;
+                let ((), dismissed) = modal_dialog(
+                    ctx, "firefox_save_review", t.browser_save_title, 480.0, &palette,
+                    |ui| {
+                        let action = review.show(ui);
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            deny = ui.add(secondary_button(t.browser_deny, &palette)).clicked();
+                            if let Some(label) = action {
+                                accept = ui.add(primary_button(label, &palette)).clicked();
+                            }
+                        });
+                    },
+                );
+                if deny || dismissed {
+                    reply_rejected(prompt);
+                } else if accept {
+                    let mut autosave = false;
+                    let result = self.active_session_mut().and_then(|session| {
+                        let db = session.db.as_mut()?;
+                        review.apply(db, session.id)?;
+                        session.mark_dirty();
+                        autosave = session.path.is_some();
+                        Some(())
+                    });
+                    self.status_message = if result.is_some() {
+                        "Login applied. Save the vault to keep changes.".into()
+                    } else {
+                        "Login review expired. Nothing changed.".into()
+                    };
+                    if autosave && self.settings.auto_save_on_change {
+                        self.save_active_vault(false);
+                    }
                 } else {
                     self.browser.prompts.push_front(prompt);
                 }
@@ -1655,6 +1737,7 @@ mod tests {
                     out.textures_delta.clear();
                 }
                 match app.browser.prompts.pop_front().unwrap() {
+                    ActiveBrowserPrompt::SmartSave(_) => panic!("unexpected lab save"),
                     ActiveBrowserPrompt::FillOnce { .. } => panic!("unexpected UUID request"),
                     ActiveBrowserPrompt::Associate {
                         id,
