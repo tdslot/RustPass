@@ -161,3 +161,11 @@ desktop versions still fill the code without a countdown. The indicator only
 tracks the code that was filled. It turns amber in the last five seconds,
 stops at expiry, and clears on edit or reset. It never requests a new code.
 In Auto, short populated fields keep their icon inside when space permits.
+
+### Before filling (0.6.6)
+
+On a recognized OTP field, an exact site match can display a countdown
+beside Fill code. The encrypted listing includes only the configured TOTP
+period in addition to normal entry metadata. The extension computes the
+remaining seconds locally, refreshing at each period boundary. The code
+is requested only after selection. Rebuild RustPass to enable previews.

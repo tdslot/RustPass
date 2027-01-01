@@ -27,11 +27,6 @@ async function listFor(view,c,pair) {
   if (!inline && typeof installInline==="function") await installInline(tab.id).catch(()=>{});
   const origin = new URL(tab.url).origin;
   const request = {hash:pair.hash, keys:[{id:pair.id,key:pair.key}], submitUrl:origin};
-  const result = await c.channel.call("get-database-entries",request);
-  if (connection !== c || !views.has(view)) return;
-  if (result.errorCode === "limit") return notify(view,"limit");
-  if (result.success !== "true" || result.hash !== pair.hash || !Array.isArray(result.entries))
-    return notify(view,"disabled");
   const token = crypto.randomUUID();
   let documentId, field, hints, manual;
   try {
@@ -63,14 +58,24 @@ async function listFor(view,c,pair) {
     }
   } catch { return notify(view,"unsupported"); }
   if (connection !== c || !views.has(view)) return;
+  if (field==="otp") request.includeOtpPeriod=true;
+  const result = await c.channel.call("get-database-entries",request);
+  if (connection !== c || !views.has(view)) return;
+  if (result.errorCode === "limit") return notify(view,"limit");
+  if (result.success !== "true" || result.hash !== pair.hash || !Array.isArray(result.entries))
+    return notify(view,"disabled");
   const entries = [];
   for (const item of result.entries) {
     if (typeof item?.title !== "string" || typeof item.url !== "string" ||
         typeof item.uuid !== "string" || !/^[a-f0-9-]{36}$/.test(item.uuid)) continue;
     const url = new URL(item.url);
     if (inline && url.origin!==origin) continue;
-    if (siteAllowed(url) && url.origin === item.url)
-      entries.push({uuid:item.uuid,title:item.title,url:url.origin,related:item.related===true});
+    if (siteAllowed(url) && url.origin === item.url) {
+      const row={uuid:item.uuid,title:item.title,url:url.origin,related:item.related===true};
+      if (field==="otp" && url.origin===origin && Number.isSafeInteger(item.otpPeriod) && item.otpPeriod>0)
+        row.otpPeriod=item.otpPeriod;
+      entries.push(row);
+    }
   }
   if (hints) await rankMatches(entries,hints).catch(()=>{});
   if (connection!==c || !views.has(view)) return;

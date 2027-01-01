@@ -131,7 +131,7 @@ test("popup starts with site matches and offers review for another site",()=>{
   const ctx={document:{body:{dataset:{}},createElement:node,getElementById:id=>elements[id]??=node()},
     browser:{runtime:{connect:()=>({onMessage:{addListener:f=>receive=f},
       onDisconnect:{addListener(){}}})}}};
-  vm.runInNewContext(fs.readFileSync(__dirname+"/addon/popup.js","utf8"),ctx);
+  vm.runInNewContext(fs.readFileSync(__dirname+"/addon/countdown.js","utf8")+"\n"+fs.readFileSync(__dirname+"/addon/popup.js","utf8"),{...ctx,clearTimeout});
   receive({state:"connected",shortId:"abc12345"});
   receive({event:"entries",origin,entries:[{title:"Orbit",url:origin,uuid},
       {title:"Lab ESXi",url:"https://other.example",uuid:"other"}]});

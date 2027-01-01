@@ -208,7 +208,9 @@
   new MutationObserver(schedule).observe(document.documentElement,{subtree:true,childList:true,
     attributes:true,attributeFilter:["hidden","disabled","readonly","class","style","type","autocomplete"]});
   for(const event of ["scroll","resize","focusin","input","pageshow"]) addEventListener(event,schedule,true);
+  const preview=globalThis.rustPassCountdown();
   function clear(){
+    preview.reset();
     entries=[]; list.replaceChildren(); query.value="";
     query.hidden=unlock.hidden=true;
   }
@@ -226,19 +228,22 @@
     if(row) row.scrollIntoView({block:"nearest"});
   }
   function render(){
+    preview.reset();
     list.replaceChildren();
     const rows=entries.filter(e=>e.title.toLowerCase().includes(query.value.toLowerCase().trim()));
-    hint.textContent=location.origin+" · "+(rows.length?rows.length+" matches":"No matching accounts");
+    hint.textContent=location.origin+" · "+(rows.length?rows.length+(rows.length===1?" match":" matches"):"No matching accounts");
     for(const entry of rows.slice(0,50)){
       const row=node("button",list,"");
       row.setAttribute("role","option");
       node("b",row,entry.title.slice(0,1).toUpperCase());
       node("strong",row,entry.title || "Untitled");
+      if(field==="otp") preview.add(row,entry.otpPeriod);
       node("span",row,({otp:"Fill code",username:"Fill username",password:"Fill password"})[field]||"Fill");
       row.onmouseenter=()=>select([...list.children].indexOf(row));
       row.onclick=e=>{if(e.isTrusted) choose(entry.uuid)};
       row.dataset.uuid=entry.uuid;
     }
+    preview.start();
     placePanel();select(0);
   }
   function choose(fill){

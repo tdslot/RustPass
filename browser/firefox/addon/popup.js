@@ -35,8 +35,10 @@ const notes = {
   busy:"Checking connection. Try again in a moment.",
   filled:"Login filled. Check the fields before signing in."
 };
+const preview=globalThis.rustPassCountdown();
 let listing;
 function clearSearch() {
+  preview.reset();
   listing = undefined;
   el("query").value = "";
   el("search").hidden = el("notice").hidden = true;
@@ -44,6 +46,7 @@ function clearSearch() {
   el("site").textContent = "";
 }
 function renderMatches() {
+  preview.reset();
   if (!listing) return;
   const query = el("query").value.trim().toLowerCase();
   const here = entry => entry.url === listing.origin;
@@ -64,13 +67,17 @@ function renderMatches() {
     address.textContent = entry.url;
     const action = document.createElement("b");
     const fill = {otp:"Fill code",username:"Fill username",password:"Fill password"}[listing.field] || "Fill";
-    action.textContent = here(entry) ? fill : entry.related ? "Review URL" : "Review";
+    if(listing.field==="otp" && here(entry) && entry.otpPeriod){
+      preview.add(action,entry.otpPeriod);
+      action.append(fill);
+    } else action.textContent = here(entry) ? fill : entry.related ? "Review URL" : "Review";
     row.append(name,address,action);
     row.onclick = event => {
       if (event.isTrusted) view.postMessage({fill:entry.uuid});
     };
     container.append(row);
   }
+  preview.start();
   if (rows.length>50) el("matches").textContent += " · First 50, refine search";
 }
 el("query").oninput = renderMatches;
@@ -129,7 +136,7 @@ if(browser.storage){
     label.textContent="Checking this page…";
     try {
       const [tab]=await browser.tabs.query({active:true,currentWindow:true});
-      if(reinstall) await browser.scripting.executeScript({target:{tabId:tab.id,frameIds:[0]},files:["inline.js"]});
+      if(reinstall) await browser.scripting.executeScript({target:{tabId:tab.id,frameIds:[0]},files:["countdown.js","inline.js"]});
       const info=await browser.tabs.sendMessage(tab.id,{checkIcons:true},{frameId:0});
       if(run!==request) return;
       label.textContent=info.mode==="hidden"?"Icons are hidden by preference.":

@@ -87,6 +87,7 @@ pub(super) struct Scope {
     target: String,
     id: String,
     key: zeroize::Zeroizing<String>,
+    include_otp_period: bool,
 }
 
 impl Scope {
@@ -100,6 +101,7 @@ impl Scope {
         let scope = Self {
             hash: req["hash"].as_str()?.into(),
             target: target.into(),
+            include_otp_period: req["includeOtpPeriod"].as_bool() == Some(true),
             id: pair["id"].as_str()?.into(),
             key: zeroize::Zeroizing::new(pair["key"].as_str()?.into()),
         };
@@ -115,6 +117,13 @@ impl Scope {
             .filter_map(|(_, e)| {
                 let saved = eligible(e, &self.target)?;
                 let mut row = json!({"title":e.title,"uuid":e.uuid.to_string(),"url":saved});
+                if self.include_otp_period && saved == self.target {
+                    if let Ok(config) = crate::totp::TotpConfig::from_entry(e) {
+                        if !config.is_hotp() && config.period > 0 {
+                            row["otpPeriod"] = json!(config.period);
+                        }
+                    }
+                }
                 if related(&saved, &self.target) {
                     row["related"] = json!(true);
                 }
@@ -298,7 +307,17 @@ mod tests {
         let key = base64::engine::general_purpose::STANDARD.encode([7; 32]);
         let mut req = json!({"keys":[{"id":"test","key":key}],"hash":database_hash(&db),
             "submitUrl":target,"url":format!("{PREFIX}{id}"),"title":"Orbit","savedOrigin":"https://example.org","field":"otp"});
+        let mut listing = req.clone();
+        listing["submitUrl"] = json!("https://example.org");
+        let normal = Scope::parse(&db, &listing).unwrap().list(&db);
+        assert!(normal["entries"][0].get("otpPeriod").is_none());
+        listing["includeOtpPeriod"] = json!(true);
+        let preview = Scope::parse(&db, &listing).unwrap().list(&db);
+        assert_eq!(preview["entries"][0]["otpPeriod"], 45);
+        assert_eq!(preview["entries"][0].as_object().unwrap().len(), 4);
+        req["includeOtpPeriod"] = json!(true);
         let scope = Scope::parse(&db, &req).unwrap();
+        assert!(scope.list(&db)["entries"][0].get("otpPeriod").is_none());
         assert_eq!(scope.list(&db)["entries"][0]["related"], true);
         let review = scope.select(&db, &req).unwrap();
         assert!(!review.can_fill_directly(&db));

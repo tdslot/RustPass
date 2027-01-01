@@ -212,7 +212,7 @@ test("only verified connections expose a short display ID to the popup",async()=
   assert.equal(h.states.at(-1),"locked");
   let receive, disconnect;
   const elements={};
-  vm.runInNewContext(fs.readFileSync(__dirname+"/addon/popup.js","utf8"), {
+  vm.runInNewContext(fs.readFileSync(__dirname+"/addon/countdown.js","utf8")+"\n"+fs.readFileSync(__dirname+"/addon/popup.js","utf8"), {clearTimeout,
     browser:{runtime:{connect:()=>({
       onMessage:{addListener:fn=>receive=fn},onDisconnect:{addListener:fn=>disconnect=fn}
     })}},

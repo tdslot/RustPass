@@ -28,7 +28,7 @@ body[data-state=connected] main svg { display:none }
 #results button:is(:hover,:focus-visible) { background:#095347; outline-offset:-2px }
 #results strong,#results span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#effffb; font-size:14px }
 #results span { grid-column:1; color:#b4cec8; font:400 12px system-ui }
-#results b { grid-column:2; grid-row:1/3; align-self:center }
+#results b { display:flex;align-items:center;gap:9px;grid-column:2; grid-row:1/3; align-self:center }
 #notice { margin-top:12px }
 
 [hidden]{display:none!important}

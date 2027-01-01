@@ -195,3 +195,46 @@ test("OTP ring follows the supplied period, expires once and clears on edit",()=
   events.input({target:input});
   assert.equal(button.title,"RustPass");
 });
+
+test("OTP preview rolls over per account without rebuilding the selection",()=>{
+  let now=44000,tick;
+  const node=()=>({style:{},setAttribute(){},append(child){this.child=child}});
+  const ctx=vm.createContext({document:{createElement:node},Date:{now:()=>now},
+    setTimeout(fn){tick=fn},clearTimeout(){tick=null}});
+  vm.runInContext(load("countdown"),ctx);
+  const clock=ctx.rustPassCountdown();
+  const a=node(),b=node(),c=node();
+  clock.add(a,45);
+  clock.add(b,30);
+  clock.add(c,undefined);
+  clock.start();
+  const ring=a.child;
+  assert.equal(ring.child.textContent,"1s");
+  assert.equal(ring.child.style.color,"#ffbb60");
+  assert.equal(b.child.child.textContent,"16s");
+  assert.equal(c.child,undefined);
+  now=45000;
+  tick();
+  assert.equal(a.child,ring);
+  assert.equal(ring.child.textContent,"45s");
+  assert.equal(ring.child.style.color,"#36f3d2");
+  assert.equal(b.child.child.textContent,"15s");
+  clock.reset();
+  assert.equal(tick,null);
+});
+
+test("only OTP selections request a period and never preview a code",async()=>{
+  for(const kind of ["otp","login"]){
+    const h=harness();
+    h.env.browser.scripting.executeScript=async()=>[{frameId:0,result:{kind,shape:"form"}}];
+    h.env.connection.channel.call=async(action,request)=>{
+      assert.equal(action,"get-database-entries");
+      assert.equal(request.includeOtpPeriod,kind==="otp"?true:undefined);
+      return {success:"true",hash:pair.hash,entries:[{...a,otpPeriod:45,otp:"private-code"}]};
+    };
+    await h.list();
+    const row=h.messages[0].entries[0];
+    assert.equal(row.otpPeriod,kind==="otp"?45:undefined);
+    assert.equal(row.otp,undefined);
+  }
+});

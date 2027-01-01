@@ -29,7 +29,7 @@ function acceptInline(view) {
   return true;
 }
 async function installInline(id) {
-  await browser.scripting.executeScript({target:{tabId:id,frameIds:[0]},files:["inline.js"]});
+  await browser.scripting.executeScript({target:{tabId:id,frameIds:[0]},files:["countdown.js","inline.js"]});
 }
 const fieldMenus = {username:"Fill username", password:"Fill password", otp:"Fill OTP"};
 for (const [id,title] of Object.entries(fieldMenus))
