@@ -3,12 +3,10 @@
   if (window!==top || globalThis.__rpInstalled ||
       !(location.protocol==="https:" || (location.protocol==="http:" &&
         ["localhost","127.0.0.1","[::1]"].includes(location.hostname)))) return;
-  globalThis.__rpInstalled=true;
   const host=document.createElement("div");
   host.style.cssText="all:initial!important;position:fixed!important;inset:0!important;pointer-events:none!important;z-index:2147483647!important";
   const root=host.attachShadow({mode:"closed"});
-  const sheet=new CSSStyleSheet();
-  sheet.replaceSync(`
+  const css=`
     *{box-sizing:border-box;font:14px system-ui;color:#effff9}
     [hidden]{display:none!important}
     button,input{border-radius:8px;border:none;padding:9px;background:#083d34;color:#26f3ce}
@@ -29,8 +27,16 @@
     strong{font-weight:650;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     b{display:grid;place-items:center;background:#12554a;color:#88ffea;width:30px;height:30px;border-radius:8px}
     @media(prefers-reduced-motion:no-preference){.badge{animation:appear .14s ease-out}@keyframes appear{from{opacity:0}}}
-  `);
-  root.adoptedStyleSheets=[sheet];
+  `;
+  try {
+    const sheet=new CSSStyleSheet();
+    sheet.replaceSync(css);
+    root.adoptedStyleSheets=[sheet];
+  } catch {
+    const style=document.createElement("style");
+    style.textContent=css;
+    root.append(style);
+  }
   function node(tag,parent,text,cls){
     const el=document.createElement(tag);
     if(cls) el.className=cls;
@@ -58,7 +64,9 @@
   const badges=new Map();
   const allowed=f=>f instanceof HTMLInputElement && !f.disabled && !f.readOnly &&
     /^(text|tel|email|number|password)$/.test(f.type) && !f.autocomplete.includes("new-password") &&
-    f.checkVisibility({opacityProperty:true,visibilityProperty:true});
+    f.getClientRects().length>0 &&
+    (f.checkVisibility?f.checkVisibility({opacityProperty:true,visibilityProperty:true}):
+      getComputedStyle(f).visibility==="visible");
   function placePanel(){
     if(panel.hidden) return;
     if(!input?.isConnected || !allowed(input) || globalThis.__rpTarget?.href!==location.href) return close();
@@ -74,9 +82,12 @@
     const r=f.getBoundingClientRect();
     const y=Math.round(r.top+(r.height-30)/2);
     const free=(x,y)=>x>=2 && y>=2 && x+32<=innerWidth && y+32<=innerHeight &&
-      [2,15,28].every(a=>[3,15,27].every(b=>
-        document.elementsFromPoint(x+a,y+b).every(el=>el===host || el===f || el.contains(f) ||
-          (el.contains(host) && !el.matches("button,a")))));
+      [2,15,28].every(a=>[3,15,27].every(b=>{
+        // Layers behind the input cannot obscure it. Ignore our own shadow
+        // host when rechecking the same position after a layout change.
+        const hit=document.elementsFromPoint(x+a,y+b).find(el=>el!==host);
+        return hit===f || hit?.contains(f) || hit===document.body || hit===document.documentElement;
+      }));
     let point;
     if(mode!=="outside" && r.height>=36 && !f.value && f.placeholder.length*9+60<r.width){
       for(const gap of [6,44,82]){
@@ -230,11 +241,20 @@
   addEventListener("keydown",e=>{if(port && e.isTrusted && e.key==="Escape") close()},true);
   document.addEventListener("visibilitychange",()=>{if(document.hidden) close()});
   browser.runtime.onMessage.addListener(msg=>{
+    if(msg?.checkIcons){
+      refresh();
+      const visible=[...badges.values()].filter(button=>{
+        const r=button.getBoundingClientRect();
+        return !button.hidden && r.width>=24 && document.elementFromPoint(r.x+15,r.y+15)===host;
+      }).length;
+      return Promise.resolve({mode,fields:badges.size,visible});
+    }
     if(msg?.target!=null && ["username","password","otp"].includes(msg.role))
       open(browser.menus.getTargetElement(msg.target),msg.role);
   });
   browser.storage.onChanged.addListener((changes,area)=>{
     if(area==="local" && changes.position){mode=changes.position.newValue;schedule()}
   });
-  browser.storage.local.get("position").then(r=>{mode=r.position||"auto";schedule()});
+  globalThis.__rpInstalled=true;
+  browser.storage.local.get("position").then(r=>{mode=r.position||"auto"}).catch(()=>{}).finally(schedule);
 })();

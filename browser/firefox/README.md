@@ -40,7 +40,7 @@ Read SECURITY.md before pairing.
    Repeat after sleep. Polling runs every five seconds while healthy.
    Failure retries start at one second and double to a maximum of 30 seconds.
    Opening the popup requests an immediate check.
-6. Note the pairing ID. Click Reload in about:debugging. With the same
+6. Open Settings using the gear and note the pairing ID. Click Reload in about:debugging. With the same
    unlocked vault, expect Connected with the same ID and association count.
    A Session only warning means storage failed. Wait for a successful retry.
 7. A normal installation in the same profile can restore after Firefox quits.
@@ -120,7 +120,7 @@ autocomplete=username, current-password or one-time-code control per step.
 No HOTP, SMS retrieval, split-code widgets or auto-submit.
 
 
-## Inline lab 0.6.0
+## Inline lab 0.6.1
 
 Reload the temporary extension and refresh the actual test pages. The separate
 inline.html design mockup uses read-only controls and synthetic data. Use the
@@ -134,7 +134,7 @@ server above and open / for the working integration. Only use fake logins.
   Reload and click the field icons to test the remembered assignments.
 * Check another port before adding its URL. No entry should be offered inline.
   For other sites or related addresses use the toolbar popup.
-* In the toolbar popup expand Inline autofill to choose Auto, Inside, Outside
+* In the toolbar popup open Settings (gear) to choose Auto, Inside, Outside
   or Hidden. Inside can hide the icon if there is no safe space. Hidden
   leaves the native context menu available. Clear learned choices resets
   ranking and field choices across the profile without removing pairings.
@@ -144,3 +144,10 @@ preferences. Content scripts run automatically on HTTP localhost and
 127.0.0.1 (all ports). For a regular HTTPS test page open the connected
 toolbar popup once after each navigation or use the context menu. The
 extension requests no permanent HTTPS host permissions.
+
+
+In Settings, Refresh icons retries the inline script on the active tab
+and checks how many icons are visible. To test positioning, place a full
+viewport layer behind the form, then place a small button over the right
+edge of the email input. The email icon should move left and the password
+icon should stay at the right edge. Neither should disappear.

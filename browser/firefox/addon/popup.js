@@ -83,7 +83,7 @@ view.onMessage.addListener(message => {
       el("notice").hidden = true;
       el("site").textContent = listing.origin;
       renderMatches();
-      el("query").focus();
+      if (!el("settings") || el("settings").hidden) el("query").focus();
     } else {
       if (message.event !== "busy") clearSearch();
       el("notice").hidden = false;
@@ -122,8 +122,38 @@ el("pair").onclick = () => view.postMessage("pair");
 el("retry").onclick = () => view.postMessage("retry");
 
 if(browser.storage){
+  let request=0;
+  async function checkIcons(reinstall=false){
+    const run=++request;
+    const label=el("health");
+    label.textContent="Checking this page…";
+    try {
+      const [tab]=await browser.tabs.query({active:true,currentWindow:true});
+      if(reinstall) await browser.scripting.executeScript({target:{tabId:tab.id,frameIds:[0]},files:["inline.js"]});
+      const info=await browser.tabs.sendMessage(tab.id,{checkIcons:true},{frameId:0});
+      if(run!==request) return;
+      label.textContent=info.mode==="hidden"?"Icons are hidden by preference.":
+        !info.fields?"No eligible login fields on this page.":
+        info.fields+" fields detected · "+info.visible+" icons visible";
+    } catch {
+      if(run===request) label.textContent="Inline access unavailable. Refresh the page and check site permissions.";
+    }
+  }
+  function settings(open){
+    el("settings").hidden=!open;
+    el("home").hidden=open;
+    el("settings-toggle").setAttribute("aria-expanded",String(open));
+    if(open){checkIcons();el("back").focus()}
+    else el("settings-toggle").focus();
+  }
+  el("settings-toggle").onclick=()=>settings(el("settings").hidden);
+  el("back").onclick=()=>settings(false);
+  el("check").onclick=()=>checkIcons(true);
   browser.storage.local.get("position").then(r=>{el("position").value=r.position||"auto"});
-  el("position").onchange=e=>browser.storage.local.set({position:e.target.value});
+  el("position").onchange=async e=>{
+    await browser.storage.local.set({position:e.target.value});
+    checkIcons();
+  };
   el("forget").onclick=async e=>{
     if(!e.isTrusted) return;
     await browser.storage.local.remove("history");

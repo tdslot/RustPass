@@ -5,8 +5,11 @@
 <link rel="stylesheet" href="popup.css">
 <header><img src="icon.svg" alt="" width="32" height="32">RustPass
   <small id="badge">Checking</small>
+  <button id="settings-toggle" aria-label="Settings" title="Settings" aria-controls="settings" aria-expanded="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4l.6 2.4 2 .9 2.2-1.2 2.7 3.5-1.8 1.9.4 2.1 2 1.5-1.4 4.1-2.6-.1-1.6 1.6-.3 2.5-4.2.8-1.3-2.2-2.2-.5-2.1 1.4-3.1-3 1.3-2.2-.6-2.1L2 12V8l2.6-.3L6 6l-.3-2 3-1z"/><circle cx="12" cy="12" r="3.4"/></svg>
+  </button>
 </header>
-<main aria-live="polite">
+<main id="home" aria-live="polite">
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6z"/><path id="mark" d="M8 12h8"/></svg>
   <h1 id="title">Connecting to RustPass…</h1>
   <p id="detail">Checking the local desktop connection.</p>
@@ -17,19 +20,24 @@
     <div id="results"></div>
   </section>
   <p id="notice" hidden></p>
-  <div id="pairing-id" hidden></div>
   <button id="unlock" hidden>Unlock in RustPass</button>
   <button id="pair" hidden>Pair test vault</button>
 </main>
-<details>
-  <summary>Inline autofill</summary>
+<section id="settings" hidden>
+  <button id="back">← Back</button>
+  <h1>Settings</h1>
+  <div id="pairing-id" hidden></div>
+  <h2>Inline autofill</h2>
   <label>Icon position <select id="position">
     <option value="auto">Auto</option><option value="inside">Inside</option>
     <option value="outside">Outside</option><option value="hidden">Hidden</option>
   </select></label>
+  <p id="health" role="status"></p>
+  <button id="check">Refresh icons</button>
+  <h2>Field preferences</h2>
   <button id="forget">Clear learned choices</button>
   <p>Applies to all test vaults in this Firefox profile.</p>
-</details>
+</section>
 <footer><span>Firefox lab · Test vaults only</span><button id="retry">Reconnect</button></footer>
 <script src="popup.js"></script>
 </html>

@@ -89,3 +89,20 @@ test("formless console binds a single field and revalidates remembered roles",()
   otp.input.isConnected=false;
   assert.equal(otp.fill(),false);
 });
+
+test("an element behind a field does not displace its badge, a foreground control does",()=>{
+  const src=load("inline");
+  const field={value:"",placeholder:"",getBoundingClientRect:()=>({top:80,right:400,left:100,width:300,height:42})};
+  const badge={style:{}};
+  const layer={contains:()=>false};
+  let control=false;
+  const env=vm.createContext({host:{},innerWidth:800,innerHeight:600,mode:"auto",
+    document:{elementsFromPoint:x=>control && x>360?[layer,field]:[field,layer]}});
+  vm.runInContext(src.slice(src.indexOf("function position("),src.indexOf("function refresh(")),env);
+  env.position(field,badge);
+  assert.equal(badge.hidden,false);
+  assert.equal(badge.style.left,"364px");
+  control=true;
+  env.position(field,badge);
+  assert.equal(badge.style.left,"326px");
+});
