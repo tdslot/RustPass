@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Orbit · RustPass save and update preview</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--mint:#19f2ce;--line:#27564e;--muted:#b0cec8;--panel:#062823;--deep:#011b18}
+body{margin:0;font:15px/1.5 system-ui,-apple-system,"DejaVu Sans",sans-serif;background:var(--deep);color:#edfff9}
+header,nav,footer,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.row,footer{justify-content:space-between}
+header{padding:16px 4%;border-bottom:1px solid var(--line)}
+strong{display:flex;align-items:center;gap:10px;font-size:18px}
+svg{color:var(--mint);width:24px;height:24px}
+button,select{cursor:pointer;background:var(--panel);color:inherit;font:inherit;font-weight:600;border:1px solid var(--line);padding:9px 14px;border-radius:9px}
+button:hover,select:hover{border-color:var(--mint)}
+:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
+.primary{background:var(--mint);color:#00201a;border-color:transparent}
+.primary:hover{background:#81ffe9}
+main{width:min(920px,92%);margin:10vh auto;display:grid;grid-template-columns:1fr 1fr;gap:7%;align-items:start}
+small,p,footer,label{color:var(--muted);font-size:14px}
+h1,h2{margin:12px 0 6px;letter-spacing:-.035em}
+h2{font-size:23px}
+p{margin:0 0 20px}
+.tag{color:var(--mint);font-weight:650;font-size:14px}
+.field{background:#001511;border:1px solid var(--line);padding:11px 14px;border-radius:9px;margin:6px 0 16px;overflow-wrap:anywhere}
+#run{width:100%}
+aside{background:var(--panel);border:1px solid #37796b;border-radius:18px;box-shadow:0 16px 40px #0004;overflow:hidden}
+.row,footer{padding:15px 20px}
+.row{border-bottom:1px solid var(--line)}
+footer{border-top:1px solid var(--line)}
+section{padding:12px 20px 22px}
+nav button,nav select,footer button{font-size:14px}
+.link{color:var(--mint);border:none;padding:4px 0;background:none;font-size:14px}
+#actions button{flex:1}
+#actions{margin-bottom:12px}
+#state{font-size:13px;color:var(--mint)}
+@media(max-width:790px){main{grid-template-columns:1fr;margin:26px auto;gap:24px;max-width:440px}nav{gap:6px}button,select{padding:9px}header{gap:16px}}
+</style>
+<header>
+<strong><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><circle cx="16" cy="16" r="12"/><ellipse cx="16" cy="16" rx="18" ry="5" transform="rotate(-40 16 16)"/></svg>Orbit</strong>
+<nav>
+<select id="scenario" aria-label="Demo scenario">
+<option value="new">New login</option>
+<option value="changed">Changed password</option>
+<option value="same">Unchanged login</option>
+<option value="failed">Failed sign-in</option>
+</select>
+<button id="lock">Lock vault</button><button id="reset">Reset</button>
+</nav>
+</header>
+<main>
+<div>
+<span class="tag">Orbit · orbit.example</span>
+<h1>Sign in to Orbit</h1>
+<p>RustPass 0.7.0 preview · Sample data only</p>
+<small>Email</small><div class="field" id="email"></div>
+<small>Password</small><div class="field" aria-label="Sample password">••••••••••••</div>
+<button class="primary" id="run">Simulate sign-in</button>
+</div>
+<aside aria-label="RustPass preview">
+<div class="row"><strong><svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"><path d="M3 22l2-8a8 8 0 1 1 14 0l2 8ZM10 18h4l-1-6a3 3 0 1 0-2 0Z"/></svg>RustPass</strong><span id="state"></span></div>
+<section>
+<div aria-live="polite"><h2 id="title"></h2><p id="detail"></p></div>
+<div id="offer">
+<small>Website</small><div class="field">https://orbit.example</div>
+<small>Account</small><div id="account" class="field"></div>
+<nav id="actions"><button id="cancel">Not now</button><button class="primary" id="accept">Save login</button></nav>
+<button class="link" id="never">Never for this site</button>
+</div>
+<button hidden class="link" id="undo">Resume suggestions for orbit.example</button>
+</section>
+<footer>Demo vault · In memory only<span id="count"></span></footer>
+</aside>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const scenario = byId('scenario');
+const originName = 'https://orbit.example';
+const existing = 'alex@example.com';
+const key = email => JSON.stringify([originName, email]);
+// Opaque revision numbers stand in for sample passwords. No credentials are read.
+const entries = new Map();
+let locked, muted, pending;
+
+function status(title, detail) {
+  pending = null;
+  byId('title').textContent = title;
+  byId('detail').textContent = detail;
+  byId('offer').hidden = true;
+  byId('undo').hidden = !muted;
+  byId('state').textContent = locked ? '● Locked' : '● Unlocked';
+  byId('lock').textContent = locked ? 'Unlock vault' : 'Lock vault';
+  byId('count').textContent = locked ? '' : entries.size === 1 ? '1 login' : entries.size + ' logins';
+}
+
+function simulate() {
+  const mode = scenario.value;
+  const email = mode === 'new' ? 'sam@example.com' : existing;
+  byId('email').textContent = email;
+  if (mode === 'failed') return status('Sign-in failed', 'No changes were offered.');
+  if (locked) return status('Vault locked', 'Unlock the demo vault and simulate sign-in again.');
+  if (muted) return status('Suggestions off', 'You paused suggestions for orbit.example.');
+  const previous = entries.get(key(email));
+  const revision = mode === 'changed' ? 2 : previous ?? 1;
+  if (previous === revision) return status('Already saved', 'The login matches. No prompt would appear.');
+  const update = previous !== undefined;
+  status(update ? 'Update password?' : 'Save this login?',
+    update ? 'Only the password for this Orbit account will change.' : 'Add this Orbit account to your demo vault.');
+  pending = { email, revision, previous };
+  byId('account').textContent = email;
+  byId('accept').textContent = update ? 'Update password' : 'Save login';
+  byId('offer').hidden = false;
+}
+
+function reset() {
+  entries.clear();
+  entries.set(key(existing), 1);
+  locked = muted = false;
+  scenario.value = 'new';
+  simulate();
+}
+
+byId('accept').onclick = () => {
+  if (!pending || locked || muted) return;
+  const { email, revision, previous } = pending;
+  if (entries.get(key(email)) !== previous) return simulate();
+  entries.set(key(email), revision);
+  status(previous === undefined ? 'Login saved' : 'Password updated', email + ' · Demo vault only');
+};
+byId('cancel').onclick = () => status('Skipped', 'Your demo vault is unchanged.');
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && pending) byId('cancel').click();
+});
+byId('never').onclick = () => {
+  muted = true;
+  simulate();
+};
+byId('undo').onclick = () => {
+  muted = false;
+  status('Suggestions restored', 'Simulate a new sign-in to check this site.');
+};
+byId('lock').onclick = () => {
+  locked = !locked;
+  if (locked) status('Vault locked', 'Pending suggestions cleared.');
+  else status('Vault unlocked', 'Simulate a new sign-in to see suggestions.');
+};
+scenario.onchange = byId('run').onclick = simulate;
+byId('reset').onclick = reset;
+reset();
+</script>
+</html>
