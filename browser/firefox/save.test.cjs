@@ -99,6 +99,7 @@ test("ordinary HTTPS pages never get a form probe and manual mode uses the activ
 test("fixture requires successful, visible top-level demo fields before reading",()=>{
   class Input {
     constructor(type,autocomplete){
+      this.id=type==="email"?"orbit-email":type==="password"?"orbit-password":"";
       this.type=type;
       this.autocomplete=autocomplete;
       this.checkVisibility=()=>true;
@@ -108,20 +109,46 @@ test("fixture requires successful, visible top-level demo fields before reading"
   let reads=0;
   const href="http://127.0.0.1:8787/";
   const user=new Input("email","username"), pass=new Input("password","current-password");
-  const form={action:href,method:"post",elements:[user,pass]};
+  const form={action:href,method:"post",elements:[new Input("hidden","off"),pass,{type:"button"},user]};
   const top={};
   const ctx=vm.createContext({window:top,top,location:{href},HTMLInputElement:Input,
     document:{visibilityState:"visible",querySelector:()=>null}});
   vm.runInContext(source,ctx);
-  assert.equal(ctx.testLogin(href,true),false);
+  assert.equal(ctx.testLogin(href,true,null),false);
   ctx.document.querySelector=()=>form;
-  assert.equal(ctx.testLogin(href,false),true);
+  assert.equal(ctx.testLogin(href,false,null),true);
+  assert.equal(ctx.testLogin(href,false,"bound"),false);
+  ctx.__rustPassDocument={token:"bound",href};
+  assert.equal(ctx.testLogin(href,false,"bound"),true);
+  assert.equal(ctx.testLogin(href,false,"stale"),false);
+  form.elements.push(user);
+  assert.equal(ctx.testLogin(href,true,null),false);
+  form.elements.pop();
   assert.equal(reads,0);
   pass.autocomplete="one-time-code";
-  assert.equal(ctx.testLogin(href,true),false);
+  assert.equal(ctx.testLogin(href,true,null),false);
   pass.autocomplete="current-password";
-  assert.equal(ctx.testLogin(href,true).login,"sample");
+  assert.equal(ctx.testLogin(href,true,null).login,"sample");
   assert.equal(reads,2);
   ctx.window={};
-  assert.equal(ctx.testLogin(href,true),false);
+  assert.equal(ctx.testLogin(href,true,null),false);
+});
+
+test("Orbit sign-in ignores injected controls and invalidates success on edits",()=>{
+  const user={id:"orbit-email",type:"email",value:"admin2@example.com",validity:{valid:true}};
+  const pass={id:"orbit-password",type:"password",value:"sample"};
+  const handlers={};
+  const form={elements:[user,{type:"button",value:""},{type:"hidden",value:""},pass],
+    dataset:{},addEventListener:(name,f)=>handlers[name]=f};
+  const nodes={success:{},result:{},[user.id]:user,[pass.id]:pass};
+  const document={querySelector:()=>form,getElementById:id=>nodes[id]};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"demo/result.js"),"utf8"),{document});
+  nodes.success.onclick();
+  assert.equal(form.dataset.rustpassLab,"success",nodes.result.textContent);
+  handlers.input({target:pass});
+  assert.equal(form.dataset.rustpassLab,undefined);
+  pass.value="";
+  nodes.success.onclick();
+  assert.equal(form.dataset.rustpassLab,undefined);
+  assert.match(nodes.result.textContent,/password/i);
 });

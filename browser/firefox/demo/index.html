@@ -17,10 +17,10 @@ button{padding:10px;width:100%;background:#19f2ce;color:#011b18;cursor:pointer;f
 <main>
 <strong>RustPass · Firefox lab</strong>
 <h1>Sign in to Orbit</h1>
-<p>Open the RustPass extension and choose a test account. This form never submits.</p>
+<p>To test saving, enter a new test email and a made-up password. This form never submits.</p>
 <form method="post" autocomplete="off">
-<label>Email<input type="email" autocomplete="username"></label>
-<label>Password<input type="password" autocomplete="current-password"></label>
+<label>Email<input id="orbit-email" type="email" autocomplete="username"></label>
+<label>Password<input id="orbit-password" type="password" autocomplete="current-password"></label>
 <button type="button" id="success">Simulate successful sign-in</button>
 <p id="result" role="status"></p>
 <button type="reset">Clear fields</button>

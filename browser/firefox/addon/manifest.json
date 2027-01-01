@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "RustPass Browser · Search Lab",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "icons": {"16": "icon.svg", "32": "icon.svg", "48": "icon.svg", "96": "icon.svg"},
   "description": "Firefox connection prototype for disposable RustPass vaults. Fill a login or review a save in RustPass.",
   "browser_specific_settings": {"gecko": {"id": "firefox-lab@rustpass.invalid", "data_collection_permissions": {"required": ["none"]}}},

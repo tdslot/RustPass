@@ -6,16 +6,23 @@ const reset=()=>{
   delete form.dataset.rustpassLab;
   result.textContent="";
 };
-form.addEventListener("input",reset);
+const user=document.getElementById("orbit-email");
+const pass=document.getElementById("orbit-password");
+form.addEventListener("input",event=>{
+  if (event.target===user || event.target===pass) reset();
+});
 form.addEventListener("reset",reset);
 form.addEventListener("submit",event=>event.preventDefault());
 document.getElementById("success").onclick=()=>{
   reset();
-  const [user,pass]=form.elements;
-  if (!user.value || !user.validity.valid || !pass.value) {
-    result.textContent="Enter a test email and password first.";
+  if (!user.value || !user.validity.valid) {
+    result.textContent="Enter a valid test email, such as admin2@example.com.";
+    return;
+  }
+  if (!pass.value) {
+    result.textContent="Enter a made-up password for this test.";
     return;
   }
   form.dataset.rustpassLab="success";
-  result.textContent="Open RustPass in the toolbar to review this test login.";
+  result.textContent="Test sign-in successful. Open RustPass in the toolbar and choose “Review login from test form”.";
 };

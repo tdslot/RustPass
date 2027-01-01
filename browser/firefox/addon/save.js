@@ -2,15 +2,21 @@
 
 // Run only on the explicit loopback fixture. A probe returns a boolean.
 // Only a separate click in the packaged popup can request the test values.
-function testLogin(href, read) {
+function testLogin(href, read, token) {
+  // When Firefox omits documentId, require the isolated top-frame binding.
+  if (token!==null && (!token || globalThis.__rustPassDocument?.token!==token ||
+      globalThis.__rustPassDocument.href!==href)) return false;
   if (window!==top || document.visibilityState!=="visible" || location.href!==href ||
       !/^http:\/\/(127\.0\.0\.1|localhost):\d+\/(index\.html)?$/.test(href)) return false;
   const form=document.querySelector("form[data-rustpass-lab='success']");
   if (!form || form.action!==href || form.method!=="post") return false;
   const fields=Array.from(form.elements).filter(f=>f instanceof HTMLInputElement);
-  if (fields.length!==2 || fields.some(f=>f.disabled || f.readOnly ||
+  const users=fields.filter(f=>f.id==="orbit-email");
+  const passwords=fields.filter(f=>f.id==="orbit-password");
+  if (users.length!==1 || passwords.length!==1) return false;
+  const user=users[0],pass=passwords[0];
+  if ([user,pass].some(f=>f.disabled || f.readOnly ||
       !f.checkVisibility({opacityProperty:true,visibilityProperty:true}))) return false;
-  const [user,pass]=fields;
   if (user.type!=="email" || user.autocomplete!=="username" ||
       pass.type!=="password" || pass.autocomplete!=="current-password") return false;
   return read ? {login:user.value,password:pass.value} : true;
@@ -18,11 +24,12 @@ function testLogin(href, read) {
 
 async function fixture(session,read) {
   const {tab,documentId}=session;
-  if (!documentId || !/^http:\/\/(127\.0\.0\.1|localhost):\d+\/(index\.html)?$/.test(tab.url)) return false;
+  if ((!documentId && !session.token) || !/^http:\/\/(127\.0\.0\.1|localhost):\d+\/(index\.html)?$/.test(tab.url)) return false;
   const [frame]=await browser.scripting.executeScript({
-    target:{tabId:tab.id,documentIds:[documentId]},func:testLogin,args:[tab.url,read]
+    target:documentId ? {tabId:tab.id,documentIds:[documentId]} : {tabId:tab.id,frameIds:[0]},
+    func:testLogin,args:[tab.url,read,documentId ? null : session.token]
   });
-  return frame?.frameId===0 && frame.documentId===documentId && frame.result;
+  return frame?.frameId===0 && (!documentId || frame.documentId===documentId) && frame.result;
 }
 
 async function saveOptions(session,pair) {
