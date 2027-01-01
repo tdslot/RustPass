@@ -17,7 +17,27 @@ function rustPassForm(origin, token, credentials, picker, learned) {
     if (passwords.length>1 || codes.length>1 || passwords.some(f=>has(f,"new-password"))) return;
     const explicit = inputs.filter(f=>["email","text","tel"].includes(f.type) && has(f,"username"));
     const form = (passwords[0] || codes[0] || explicit[0])?.form;
-    if (!form || new URL(form.action || location.href).origin !== origin ||
+    if (!form) {
+      // Legacy consoles sometimes use two labelled controls without a form.
+      // Only bind a single unambiguous pair in the same local container.
+      const editable=inputs.filter(f=>!["button","submit","reset","image","checkbox","radio"].includes(f.type));
+      const [user,password]=editable;
+      if (editable.length!==2 || !password || password!==passwords[0] || codes.length ||
+          !["text","email"].includes(user.type) || password.value ||
+          editable.some(f=>f.form || f.hasAttribute("form") || f.hasAttribute("formaction") ||
+            f.matches(":disabled") || has(f,"new-password"))) return;
+      const group=f=>f.closest("label")?.parentElement || f.parentElement;
+      const container=group(user);
+      if (!container || container!==group(password) || container===document.body ||
+          container===document.documentElement || container.closest("form")) return;
+      const named=(f,pattern)=>[f.name,f.id,f.getAttribute("aria-label"),
+        ...Array.from(f.labels||[],label=>label.textContent)]
+        .some(s=>s && pattern.test(s.trim()));
+      if (!has(user,"username") && !named(user,/^(user[ _-]?(name|id)?|login|account|e-?mail)\s*:?$/i)) return;
+      if (!has(password,"current-password") && !named(password,/^(password|passwd|pwd)\s*:?$/i)) return;
+      return {kind:"login",fields:[user,password],container};
+    }
+    if (new URL(form.action || location.href).origin !== origin ||
         [...form.elements].some(f=>f.hasAttribute("formaction"))) return;
     const users = inputs.filter(f=>f.form===form && ["email","text","tel"].includes(f.type) &&
       !has(f,"one-time-code"));
@@ -76,7 +96,7 @@ function rustPassForm(origin, token, credentials, picker, learned) {
   const binding=globalThis[marker];
   delete globalThis[marker];
   if (binding?.token!==token || binding.href!==location.href || binding.shape!==shape || !current ||
-      binding.current?.kind!==current.kind ||
+      binding.current?.kind!==current.kind || binding.current.container!==current.container ||
       current.fields.some((f,i)=>f!==binding.current.fields[i])) return false;
   const values = current.kind==="login" ? [credentials.login,credentials.password] :
     [current.kind==="username" ? credentials.login : credentials[current.kind]];

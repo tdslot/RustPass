@@ -106,3 +106,54 @@ test("an element behind a field does not displace its badge, a foreground contro
   env.position(field,badge);
   assert.equal(badge.style.left,"326px");
 });
+
+function consolePair(picker){
+  class Input {
+    constructor(type,label){
+      Object.assign(this,{type,labels:[{textContent:label}],value:"",autocomplete:"off",
+        isConnected:true,parentElement:group});
+    }
+    closest(){return null}
+    matches(){return false}
+    hasAttribute(){return false}
+    getAttribute(){return null}
+    checkVisibility(){return true}
+    getBoundingClientRect(){return {width:152,height:24}}
+    dispatchEvent(){}
+  }
+  const group={closest(){return null}};
+  const user=new Input("text","Username"),pass=new Input("password","Password");
+  const fields=[user,pass],window={};
+  const env=vm.createContext({window,top:window,URL,Event,HTMLInputElement:Input,
+    __rpTarget:{name:"inline",href:tab.url,input:fields[picker]},location:{origin,href:tab.url},
+    addEventListener(){},document:{visibilityState:"visible",querySelectorAll:()=>fields}});
+  vm.runInContext(load("form"),env);
+  return {user,pass,fields,bind:()=>env.rustPassForm(origin,"token",null,picker==null?null:"inline"),
+    fill:()=>env.rustPassForm(origin,"token",{login:"fake",password:"example"})};
+}
+test("labelled console pair binds from either icon and toolbar without prior training",()=>{
+  for(const picker of [0,1,null]){
+    const h=consolePair(picker);
+    const result=h.bind();
+    assert.equal(result.kind||result,"login");
+    assert.equal(h.fill(),true);
+    assert.deepEqual([h.user.value,h.pass.value],["fake","example"]);
+  }
+});
+test("console pair rejects ambiguous or changed controls before writing either value",()=>{
+  for(const change of [
+    h=>h.fields.push(h.user),
+    h=>h.pass.parentElement={},
+    h=>h.user.labels[0].textContent="API token",
+    h=>h.pass.autocomplete="new-password",
+    h=>h.user.autocomplete="one-time-code",
+    h=>h.pass.hasAttribute=k=>k==="form",
+    h=>h.fields.reverse()
+  ]){
+    const h=consolePair(0);
+    assert.equal(h.bind().kind,"login");
+    change(h);
+    assert.equal(h.fill(),false);
+    assert.equal(h.user.value+h.pass.value,"");
+  }
+});

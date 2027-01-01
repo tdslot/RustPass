@@ -120,7 +120,7 @@ autocomplete=username, current-password or one-time-code control per step.
 No HOTP, SMS retrieval, split-code widgets or auto-submit.
 
 
-## Inline lab 0.6.1
+## Inline lab 0.6.3
 
 Reload the temporary extension and refresh the actual test pages. The separate
 inline.html design mockup uses read-only controls and synthetic data. Use the
@@ -129,7 +129,8 @@ server above and open / for the working integration. Only use fake logins.
 * Click the keyhole to list exact-origin titles. Filter by title, use arrows
   and Enter, or press Escape. A locked vault offers Unlock in RustPass.
 * Open /otp.html with a test TOTP. Check that only the code is inserted.
-* Open /console.html. Right-click Username, choose RustPass → Fill username
+* Open /console.html. Pick a login from either keyhole or the toolbar and check both fields.
+  Clear the fields. Right-click Username, choose RustPass → Fill username
   and select an entry. Repeat with Fill password on the password field.
   Reload and click the field icons to test the remembered assignments.
 * Check another port before adding its URL. No entry should be offered inline.
