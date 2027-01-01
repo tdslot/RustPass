@@ -47,6 +47,7 @@ async function listFor(view,c,pair) {
   try { tab = await currentTab(); } catch {}
   if (!tab) return notify(view,"unsupported");
   const inline=view.name?.startsWith("inline:");
+  if (!inline && typeof showOffer==="function" && showOffer(view,tab,pair)) return;
   if (inline && (tab.id!==view.sender.tab.id || new URL(tab.url).origin!==new URL(view.sender.url).origin))
     return notify(view,"expired");
   if (!inline && typeof installInline==="function") await installInline(tab.id).catch(()=>{});

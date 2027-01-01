@@ -24,7 +24,7 @@ function lab() {
     reads.push(args[1]);
     return [{frameId:0,documentId:"doc",result:args[1]?{login:"demo",password:"sample"}:true}];
   }}};
-  const h=vm.createContext({connection,browser,state:"connected",views:new Set([view]),
+  const h=vm.createContext({connection,browser,URL,setTimeout:()=>42,state:"connected",views:new Set([view]),
     selections:new Map([[view,session]]),pairing:{hash:"vault",id:"lab",key:"test"},
     currentTab:async()=>tab,notify:(v,event,data)=>messages.push({event,data}),
     hintKey:async()=>"site",timer:1,clearTimeout,schedule(){}});
@@ -47,7 +47,7 @@ test("lab probe is metadata only, review is one-shot and origin bound",async()=>
   await l.send({reviewLogin:"demo"});
   assert.deepEqual(l.reads,[false,true]);
   assert.equal(l.calls.length,1);
-  assert.equal(l.calls[0].action,"rustpass-review-login");
+  assert.equal(l.calls[0].action,"rustpass-plan-login");
   assert.equal(l.calls[0].data.submitUrl,l.session.origin);
   assert.equal(l.calls[0].data.password,"sample");
   assert(!JSON.stringify(l.messages).includes("sample"));
@@ -111,7 +111,7 @@ test("fixture requires successful, visible top-level demo fields before reading"
   const user=new Input("email","username"), pass=new Input("password","current-password");
   const form={action:href,method:"post",elements:[new Input("hidden","off"),pass,{type:"button"},user]};
   const top={};
-  const ctx=vm.createContext({window:top,top,location:{href},HTMLInputElement:Input,
+  const ctx=vm.createContext({browser:{},window:top,top,location:{href},HTMLInputElement:Input,
     document:{visibilityState:"visible",querySelector:()=>null}});
   vm.runInContext(source,ctx);
   assert.equal(ctx.testLogin(href,true,null),false);
@@ -151,4 +151,101 @@ test("Orbit sign-in ignores injected controls and invalidates success on edits",
   nodes.success.onclick();
   assert.equal(form.dataset.rustpassLab,undefined);
   assert.match(nodes.result.textContent,/password/i);
+});
+
+function reviewLab(mode="save") {
+  const l=lab(), {h,session}=l;
+  const actions=[],badges=[];
+  h.browser.runtime={id:"extension"};
+  h.browser.browserAction={
+    async openPopup(){actions.push("popup");if(mode==="blocked") throw Error("blocked")},
+    async setBadgeText({text}){badges.push(text)}
+  };
+  h.connection.channel.call=async(action,data)=>{
+    l.calls.push({action,data});
+    if(action==="rustpass-apply-login") return {hash:"vault",applied:true};
+    if(action==="rustpass-cancel-login") return {hash:"vault",cancelled:true};
+    if(mode==="same") return {hash:"vault",skipped:true};
+    if(mode==="setup") return {errorCode:"8"};
+    return {hash:"vault",ticket:"one-use",selected:"work",update:mode==="update",
+      folders:[{id:"work",path:"Work / Apps"},{id:"personal",path:"Personal / Apps"}]};
+  };
+  const sender={id:"extension",frameId:0,tab:session.tab,url:session.tab.url,documentId:"doc"};
+  const start=()=>h.orbitReview({orbitReview:"a".repeat(36)},sender);
+  const show=()=>h.showOffer(l.view,session.tab,h.pairing);
+  return {...l,actions,badges,sender,start,show};
+}
+
+test("Orbit success opens the toolbar automatically and only a confirmation commits",async()=>{
+  const l=reviewLab();
+  assert.equal(await l.start(),"opened");
+  assert.deepEqual(l.actions,["popup"]);
+  assert.equal(l.calls.length,1);
+  assert(l.show());
+  const {event,data}=l.messages.at(-1);
+  assert.equal(event,"offer");
+  assert.equal(data.update,false);
+  assert.equal(data.selected,"work");
+  assert.equal(data.login,"demo");
+  assert(!JSON.stringify(data).includes("sample"));
+  const cmd={offerAction:"apply",folder:"personal"};
+  await l.h.settleOffer(l.view,cmd);
+  assert.equal(l.messages.at(-1).event,"saved");
+  await l.h.settleOffer(l.view,cmd);
+  assert.equal(l.calls.length,2);
+  assert.equal(l.calls[1].action,"rustpass-apply-login");
+  assert.equal(l.calls[1].data.folder,"personal");
+  assert.equal(l.calls[1].data.password,undefined);
+});
+
+test("identical, muted and subframe events do not open the popup",async()=>{
+  const same=reviewLab("same");
+  assert.equal(await same.start(),"skipped");
+  assert.deepEqual(same.actions,[]);
+  const l=reviewLab();
+  l.sender.frameId=2;
+  await l.start();
+  l.sender.frameId=0;
+  l.preferences["muteSave:site"]=true;
+  assert.equal(await l.start(),"muted");
+  assert.equal(l.reads.length,0);
+  assert.equal(l.calls.length,0);
+});
+
+test("denied auto-open keeps the same offer behind the badge, cancel never writes",async()=>{
+  const l=reviewLab("blocked");
+  assert.equal(await l.start(),"badge");
+  assert.deepEqual(l.badges,["!"]);
+  assert(l.show());
+  await l.h.settleOffer(l.view,{offerAction:"cancel"});
+  assert.equal(l.calls.at(-1).action,"rustpass-cancel-login");
+  assert.deepEqual(l.badges,["!",""]);
+});
+
+test("toolbar shows the recommended path and keeps password updates in their group",async()=>{
+  const elements={};
+  const node=()=>({children:[],append(child){this.children.push(child)},focus(){},setAttribute(){}});
+  let receive;
+  const ctx={document:{body:{dataset:{}},createElement:node,getElementById:id=>elements[id]??=node()},
+    browser:{runtime:{connect:()=>({onMessage:{addListener:fn=>receive=fn},onDisconnect:{addListener(){}}})}},clearTimeout};
+  vm.runInNewContext(["countdown.js","popup.js"].map(f=>fs.readFileSync(path.join(root,f),"utf8")).join("\n"),ctx);
+  for(const mode of ["save","update"]){
+    const l=reviewLab(mode);
+    await l.start();
+    assert(l.show());
+    receive({event:"offer",...l.messages.at(-1).data});
+    assert.equal(elements["folder-name"].textContent,"Work / Apps");
+    assert.equal(elements["folder-button"].disabled,mode==="update");
+    assert.equal(elements["apply-offer"].textContent,mode==="save"?"Save login":"Update password");
+    if(mode==="save"){
+      elements["folder-button"].onclick();
+      elements["folder-search"].value="personal apps";
+      elements["folder-search"].oninput();
+      elements["folder-rows"].children.at(-1).onclick();
+      assert.equal(elements["folder-name"].textContent,"Personal / Apps");
+    }
+    receive("locked");
+    assert.equal(elements.offer.hidden,true);
+    assert.equal(elements["offer-user"].textContent,"");
+  }
 });

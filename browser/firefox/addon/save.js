@@ -1,8 +1,9 @@
 "use strict";
 
 // Run only on the explicit loopback fixture. A probe returns a boolean.
-// Only a separate click in the packaged popup can request the test values.
-function testLogin(href, read, token) {
+// Read on a trusted Orbit success click or explicit toolbar review only.
+function testLogin(href, read, token, click) {
+  if (click && globalThis.__rpDemoClick!==click) return false;
   // When Firefox omits documentId, require the isolated top-frame binding.
   if (token!==null && (!token || globalThis.__rustPassDocument?.token!==token ||
       globalThis.__rustPassDocument.href!==href)) return false;
@@ -24,10 +25,10 @@ function testLogin(href, read, token) {
 
 async function fixture(session,read) {
   const {tab,documentId}=session;
-  if ((!documentId && !session.token) || !/^http:\/\/(127\.0\.0\.1|localhost):\d+\/(index\.html)?$/.test(tab.url)) return false;
+  if ((!documentId && !session.token && !session.click) || !/^http:\/\/(127\.0\.0\.1|localhost):\d+\/(index\.html)?$/.test(tab.url)) return false;
   const [frame]=await browser.scripting.executeScript({
     target:documentId ? {tabId:tab.id,documentIds:[documentId]} : {tabId:tab.id,frameIds:[0]},
-    func:testLogin,args:[tab.url,read,documentId ? null : session.token]
+    func:testLogin,args:[tab.url,read,documentId || session.click ? null : session.token,session.click]
   });
   return frame?.frameId===0 && (!documentId || frame.documentId===documentId) && frame.result;
 }
@@ -72,10 +73,10 @@ async function requestSave(view,cmd) {
       return notify(view,"saveError");
     selections.delete(view);
     notify(view,"reviewing");
-    const reply=await c.channel.call("rustpass-review-login",{
-      hash:pair.hash,keys:[{id:pair.id,key:pair.key}],submitUrl:session.origin,login,password
-    });
-    if (connection===c) notify(view,reply.received===true && reply.hash===pair.hash?"received":"saveError");
+    const result=await planOffer(c,pair,session,login,password);
+    if (connection!==c) return;
+    if (result==="ready") showOffer(view,session.tab,pair);
+    else notify(view,result);
   } catch {
     notify(view,"saveError");
   } finally {
@@ -84,4 +85,121 @@ async function requestSave(view,cmd) {
       schedule(5000);
     }
   }
+}
+
+// One pending review. The password stays out of the popup, badge and storage.
+let pendingOffer;
+function clearOffer(){
+  const old=pendingOffer;
+  pendingOffer=undefined;
+  if (!old) return;
+  clearTimeout(old.timer);
+  browser.browserAction.setBadgeText({tabId:old.tab.id,text:""}).catch(()=>{});
+  for (const view of old.shown) selections.delete(view);
+}
+function showOffer(view,tab,pair){
+  const o=pendingOffer;
+  if (!o || o.pair!==pair || o.tab.id!==tab.id || o.tab.url!==tab.url || view.name!=="status") return false;
+  o.shown.add(view);
+  selections.set(view,{offer:o});
+  notify(view,o.setup?"setup":"offer",o.data);
+  return true;
+}
+function authFor(pair,origin){
+  return {hash:pair.hash,keys:[{id:pair.id,key:pair.key}],submitUrl:origin};
+}
+async function planOffer(c,pair,session,login,password){
+  const {origin,tab,preference}=session;
+  const reply=await c.channel.call("rustpass-plan-login",{...authFor(pair,origin),login,password});
+  const active=await currentTab();
+  if (connection!==c || pairing!==pair || state!=="connected" ||
+      active?.id!==tab.id || active.url!==tab.url) return "expired";
+  clearOffer();
+  if (reply.hash===pair.hash && reply.skipped===true) return "skipped";
+  const setup=reply.errorCode==="8";
+  if (!setup && (reply.hash!==pair.hash || !reply.ticket || !Array.isArray(reply.folders) ||
+      !reply.folders.length || !reply.folders.every(f=>typeof f.id==="string" && typeof f.path==="string")))
+    return "saveError";
+  const data=setup?{}:{origin,login,update:reply.update===true,folders:reply.folders,selected:reply.selected};
+  const o={pair,tab,origin,preference,data,setup,ticket:reply.ticket,shown:new Set()};
+  pendingOffer=o;
+  o.timer=setTimeout(()=>{
+    if (pendingOffer!==o) return;
+    clearOffer();
+    for (const view of o.shown) notify(view,"expired");
+  },55000);
+  return "ready";
+}
+
+async function settleOffer(view,cmd){
+  const o=pendingOffer,c=connection;
+  if (!o || o.setup || !o.shown.has(view) || selections.get(view)?.offer!==o ||
+      view.name!=="status" || !views.has(view) || !c || pairing!==o.pair ||
+      state!=="connected") return notify(view,"expired");
+  if (c.busy) return notify(view,"offerBusy");
+  const apply=cmd.offerAction==="apply";
+  if (!["apply","cancel","mute"].includes(cmd.offerAction) ||
+      (apply && !o.data.folders.some(f=>f.id===cmd.folder))) return notify(view,"expired");
+  c.busy=true;
+  clearTimeout(timer);
+  try {
+    const tab=await currentTab();
+    if (tab?.id!==o.tab.id || tab.url!==o.tab.url || connection!==c ||
+        pendingOffer!==o || !views.has(view)) return notify(view,"expired");
+    clearOffer();
+    if (cmd.offerAction==="mute") await browser.storage.local.set({[o.preference]:true});
+    const result=await c.channel.call(apply?"rustpass-apply-login":"rustpass-cancel-login",
+      {...authFor(o.pair,o.origin),ticket:o.ticket,folder:cmd.folder});
+    if (connection!==c) return;
+    const ok=result.hash===o.pair.hash && (apply?result.applied:result.cancelled)===true;
+    notify(view,!ok?"expired":apply?(o.data.update?"updated":"saved"):"dismissed");
+  } catch { notify(view,"saveError"); }
+  finally { if(connection===c){c.busy=false;schedule(5000)} }
+}
+
+async function orbitReview(message,sender){
+  const url=sender.url;
+  if (sender.id!==browser.runtime.id || sender.frameId!==0 || !sender.tab ||
+      !/^http:\/\/(127\.0\.0\.1|localhost):\d+\/(index\.html)?$/.test(url) ||
+      !/^[a-f0-9-]{36}$/.test(message.orbitReview)) return;
+  const c=connection,pair=pairing;
+  if (!c || !pair || state!=="connected") return;
+  for(let i=0;i<20 && c.busy;i++) await new Promise(resolve=>setTimeout(resolve,50));
+  if (connection!==c || c.busy || pairing!==pair || state!=="connected") return;
+  c.busy=true;
+  clearTimeout(timer);
+  let result;
+  try {
+    const tab=await currentTab();
+    if (tab?.id!==sender.tab.id || tab.url!==url) return;
+    const origin=new URL(url).origin;
+    const preference="muteSave:"+await hintKey(pair.hash,pair.id,origin);
+    if ((await browser.storage.local.get(preference))[preference]) return "muted";
+    const session={tab,origin,preference,documentId:sender.documentId,click:message.orbitReview};
+    const values=await fixture(session,true);
+    if (!values?.login || !values.password || values.login.length>256 || values.password.length>4096 ||
+        connection!==c || pairing!==pair) return;
+    result=await planOffer(c,pair,session,values.login,values.password);
+  } finally {
+    if (connection===c) { c.busy=false; schedule(5000); }
+  }
+  if (result!=="ready") return result;
+  const o=pendingOffer;
+  try {
+    await browser.browserAction.openPopup();
+    return o.setup?"setup":"opened";
+  } catch {
+    if (pendingOffer===o) await browser.browserAction.setBadgeText({tabId:o.tab.id,text:"!"});
+    return o.setup?"setup":"badge";
+  }
+}
+
+if (browser.runtime?.onMessage) {
+  browser.runtime.onMessage.addListener((msg,sender)=>{
+    if (msg?.orbitReview) return orbitReview(msg,sender).catch(()=>"saveError");
+  });
+  browser.tabs.onUpdated.addListener((id,info)=>{
+    if (pendingOffer?.tab.id===id && (info.url || info.status==="loading")) clearOffer();
+  });
+  browser.tabs.onRemoved.addListener(id=>{if(pendingOffer?.tab.id===id) clearOffer()});
 }

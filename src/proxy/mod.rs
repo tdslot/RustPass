@@ -178,6 +178,8 @@ struct StoredAssociation {
     allow_search: bool,
     #[serde(default)]
     quick_fill: bool,
+    #[serde(default)]
+    browser_save: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     created_at: Option<String>,
 }
@@ -257,6 +259,7 @@ pub(crate) fn save_browser_pairing(
             key: b64(key),
             allow_search,
             quick_fill: allow_search && quick_fill,
+            browser_save: false,
             created_at: time::OffsetDateTime::now_utc()
                 .format(time::macros::format_description!(
                     "[year]-[month]-[day] [hour]:[minute] UTC"
@@ -278,6 +281,8 @@ pub(crate) struct BrowserConnection {
     pub allow_search: bool,
     #[serde(default)]
     pub quick_fill: bool,
+    #[serde(default)]
+    pub browser_save: bool,
     pub name: String,
     pub created_at: Option<String>,
 }
@@ -288,6 +293,27 @@ pub(crate) fn browser_connections(
     match db.meta.custom_data.get(BROWSER_ASSOC_KEY) {
         None => Some(Default::default()),
         Some(raw) => serde_json::from_str(raw).ok(),
+    }
+}
+
+pub(crate) fn set_browser_save(
+    db: &mut Database,
+    changes: &std::collections::BTreeMap<String, bool>,
+) {
+    if changes.is_empty() {
+        return;
+    }
+    let Some(raw) = db.meta.custom_data.get_mut(BROWSER_ASSOC_KEY) else { return };
+    let Ok(mut map) = serde_json::from_str::<serde_json::Map<String, Value>>(raw) else { return };
+    for (id, enabled) in changes {
+        if let Some(item) = map.get_mut(id)
+            && item["allow_search"] == true
+        {
+            item["browser_save"] = Value::Bool(*enabled);
+        }
+    }
+    if let Ok(updated) = serde_json::to_string(&map) {
+        *raw = updated;
     }
 }
 

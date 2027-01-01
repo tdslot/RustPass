@@ -100,24 +100,29 @@ No search terms, field values or OTP seeds are recorded. A learned choice
 only affects ordering or field selection after a click. It cannot authorize
 a different origin. Clear learned choices separately from revoking pairings.
 
-## Explicit login review (0.7.0)
+## Toolbar login review (0.7.2)
 
-Only the packaged toolbar popup may initiate a review. Manual mode accepts
-test data typed into the popup. The optional fixture shortcut is restricted
-to the top document on the HTTP loopback demo at / or /index.html. A demo
-success marker controls visibility only. It proves no authentication result.
-Only a separate toolbar click reads the two test fields. Real sites get no
-automatic submission monitoring. A mute preference stores a digest scoped
-to vault, pairing and origin. It is not an anonymity guarantee.
+A separate per-pairing browser_save grant defaults off. It requires a valid
+search-enabled association. Enable it only for a trusted test profile. It
+authorizes the paired client to see eligible group paths and to approve
+writes without a second desktop dialog. A compromised client could modify
+passwords or infer matches. This is a stronger permission than quick fill.
+Revoke it in Vault settings → Browsers and save the vault.
 
-The lab-only rustpass-review-login action requires an unlocked vault and
-search-enabled pairing. It sends the exact origin, username and proposed
-password to the GUI through the existing boxed channel. The GUI still trusts
-the paired client to report the origin and operation. The client receives
-only a receipt before account matching. No write result, matching password
-indicator or group names are returned. Quick fill never approves a write.
-A request already sent can outlive the popup. A review expires
-after 60 seconds and the GUI rechecks the session, association, destination
-and current account before applying. No retries or fallback to set-login.
-Approval changes the in-memory vault. Disk persistence follows
-normal RustPass save settings and any save conflicts are handled in the GUI.
+Only a trusted click on the explicit HTTP loopback Orbit fixture at / or
+/index.html can trigger the automatic review. The success marker is a
+simulation, not proof of authentication. Use synthetic credentials only.
+The background script checks the active tab, document binding, origin and
+mute preference before sending the proposal over the boxed lab channel.
+The dedicated toolbar UI receives the account name and group choices,
+never the proposed password or association key. The page cannot confirm
+a write. Other sites require manual entry in the packaged popup.
+
+A single in-memory offer expires after 60 seconds. The GUI binds its random
+ticket to the pairing, vault session, origin, username, proposed password
+and original target. Confirmation rechecks authorization, group and account.
+The client clears its offer earlier and invalidates it on navigation or
+disconnect. Closing the toolbar alone allows reopening before expiry.
+Only a digest scoped to vault, pairing and site persists for muted sites.
+No automatic retry or fallback to set-login. Approval changes the in-memory
+vault. Disk persistence and conflict reporting use existing GUI settings.

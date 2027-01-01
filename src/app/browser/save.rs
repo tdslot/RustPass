@@ -124,6 +124,58 @@ impl Plan {
     }
 }
 
+/// One use, bound to the originating vault session, pairing, site and original entry.
+pub(super) struct Offer {
+    ticket: Uuid,
+    review: Review,
+}
+
+impl Offer {
+    pub(super) fn plan(db: &Database, session: Uuid, scope: Scope, req: &Value) -> Option<(Self, Value)> {
+        if !scope.may_save(db) {
+            return None;
+        }
+        let review = Review::prepare(db, session, scope, req)?;
+        let ticket = Uuid::new_v4();
+        let update = review.plan.existing.is_some();
+        let folders: Vec<_> = review.plan.folders.iter()
+            .filter(|folder| !update || Some(folder.id) == review.selected)
+            .map(|folder| serde_json::json!({
+                "id":folder.id.to_string(), "path":folder.path, "reason":folder.reason()
+            })).collect();
+        let response = serde_json::json!({
+            "ticket":ticket.to_string(), "update":update, "folders":folders,
+            "selected":review.selected.map(|id| id.to_string())
+        });
+        if folders.is_empty() || response.to_string().len() > 400_000 {
+            return None;
+        }
+        Some((Self { ticket, review }, response))
+    }
+
+    pub(super) fn live(&self, db: &Database, session: Uuid) -> bool {
+        self.review.live(db, session) && self.review.scope.may_save(db)
+    }
+
+    pub(super) fn matches(&self, scope: &Scope, req: &Value) -> bool {
+        self.review.scope.matches_pair(scope)
+            && req["ticket"].as_str().and_then(|s| Uuid::parse_str(s).ok()) == Some(self.ticket)
+    }
+
+    pub(super) fn commit(mut self, db: &mut Database, session: Uuid, req: &Value) -> Option<()> {
+        let scope = Scope::parse(db, req)?;
+        if !self.live(db, session) || !self.matches(&scope, req) {
+            return None;
+        }
+        let folder = Uuid::parse_str(req["folder"].as_str()?).ok()?;
+        if self.review.plan.existing.is_some() && self.review.selected != Some(folder) {
+            return None;
+        }
+        self.review.selected = Some(folder);
+        self.review.apply(db, session)
+    }
+}
+
 pub(super) struct Review {
     scope: Scope,
     session: Uuid,
@@ -263,6 +315,41 @@ mod tests {
         entry.username = "demo".into();
         entry.password = ProtectedString::new("previous");
         entry
+    }
+
+    #[test]
+    fn smart_save_browser_requires_explicit_grant_and_checks_ticket_and_folder() {
+        let (mut db, session, mut req) = setup();
+        let scope = Scope::parse(&db, &req).unwrap();
+        assert!(Offer::plan(&db, session, scope, &req).is_none());
+        let grant = |db: &mut Database, enabled| {
+            crate::proxy::set_browser_save(db, &[("lab".to_string(), enabled)].into());
+        };
+        grant(&mut db, true);
+        let plan = |db: &Database, req: &Value| {
+            Offer::plan(db, session, Scope::parse(db, req).unwrap(), req).unwrap()
+        };
+        let (offer, preview) = plan(&db, &req);
+        assert!(!preview.to_string().contains("sample"));
+        req["folder"] = preview["folders"][0]["id"].clone();
+        req["ticket"] = json!(Uuid::new_v4().to_string());
+        assert!(offer.commit(&mut db, session, &req).is_none());
+        let (offer, preview) = plan(&db, &req);
+        req["ticket"] = preview["ticket"].clone();
+        grant(&mut db, false);
+        assert!(offer.commit(&mut db, session, &req).is_none());
+        assert!(db.root.entries.is_empty());
+        grant(&mut db, true);
+        let (offer, preview) = plan(&db, &req);
+        req["ticket"] = preview["ticket"].clone();
+        offer.commit(&mut db, session, &req).unwrap();
+        assert_eq!(db.root.entries.len(), 1);
+        req["password"] = json!("replacement");
+        let (offer, preview) = plan(&db, &req);
+        assert_eq!(preview["update"], true);
+        req["ticket"] = preview["ticket"].clone();
+        req["folder"] = json!(Uuid::new_v4().to_string());
+        assert!(offer.commit(&mut db, session, &req).is_none());
     }
 
     #[test]

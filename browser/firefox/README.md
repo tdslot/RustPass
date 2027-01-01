@@ -185,28 +185,31 @@ This temporary in-memory preference does not expand the eligible set or
 store credentials. Locking, disconnecting, completing OTP or closing the
 tab clears the preference.
 
-## 0.7.0 · Review a login in the desktop app
+## 0.7.2 · Save in the Firefox toolbar
 
-Use the matching GUI build, a dedicated Firefox profile and a saved, disposable
-vault with Pair & fill enabled. Run the GUI tests with
-`cargo test --locked --lib smart_save` and the extension tests with
+Use a current Firefox desktop build, a disposable vault, synthetic accounts
+and the matching GUI and proxy. Build both binaries and reload the add-on
+and demo page. Run `cargo test --locked --lib smart_save`,
+`cargo test --locked --lib vault_settings_quick_fill` and
 `node --test browser/firefox/*.test.cjs` from the repository root.
 
-1. Create two groups and place a test login for http://127.0.0.1:8787 in
-   one of them. Start the demo with
+1. In RustPass open Vault settings → Browsers. For the matching search-enabled
+   test pairing, enable **Save and update logins in Firefox**, apply and save.
+   This is an independent write grant. Leave it off for all other clients.
+2. Serve the demo using
    `python3 -m http.server 8787 --bind 127.0.0.1 --directory browser/firefox/demo`.
-2. Visit http://127.0.0.1:8787/ and enter a different synthetic email and
-   a test password. Choose **Simulate successful sign-in**. This does not
-   submit the form. Open the toolbar popup and click **Review login from test form**.
-3. Check the account, exact origin and suggested destination in RustPass.
-   Search for another group by path or choose the suggested one. The root
-   requires explicit selection. Confirm within 60 seconds. Save the vault
-   if auto-save is disabled, check for save errors, close and reopen it.
-4. Repeat with the same account and a new test password. Confirm the update,
-   check the original group and history (if enabled). Repeating the same
-   password should produce no new approval dialog. Denial must make no edit.
-5. Try **Never suggest for this site** and reopen the popup. Resume from
-   the same popup. **Save or update login** remains available for manual
-   entry on supported sites. Use synthetic data only.
+   Open http://127.0.0.1:8787/ and enter a new test email and test password.
+3. Choose **Simulate successful sign-in**. The Firefox toolbar popup should
+   open directly to **Save this login?**. If automatic opening is unavailable,
+   click the marked RustPass icon. Inspect the suggested group or search by
+   path. If there is no suitable suggestion, explicitly choose a group.
+4. Choose **Save login**. Check that the original account remains unchanged.
+   Repeat the identical sign-in and expect no prompt. Change just the test
+   password and expect **Update password** with the same folder fixed.
+   Test **Not now** and **Never suggest for this site**. Resume from the toolbar.
+5. Save the vault if auto-save is off. Check for save errors, reopen the vault
+   and verify the password history if enabled.
 
-The separate save.html design preview still uses sample data in memory.
+Only the local Orbit fixture simulates successful sign-in. Other supported
+sites use manual entry from the toolbar. No general website monitoring.
+The standalone save.html preview still uses in-memory data.

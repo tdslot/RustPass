@@ -19,16 +19,33 @@
     <div id="matches"></div>
     <div id="results"></div>
     <div id="save-tools" hidden>
-      <button id="save-demo" hidden>Review login from test form</button>
+      <button id="save-demo" hidden>Review test login</button>
       <button id="new-login">+ Save or update login</button>
       <div id="editor" hidden>
         <label>Username<input id="save-user" autocomplete="off" spellcheck="false" maxlength="256"></label>
         <label>Password<input id="save-password" type="password" autocomplete="off" maxlength="4096"></label>
         <button id="cancel-save">Cancel</button>
-        <button id="review">Review in RustPass</button>
+        <button id="review">Review login</button>
       </div>
       <button id="mute-save">Never suggest for this site</button>
     </div>
+  </section>
+  <section id="offer" hidden>
+    <h1 id="offer-title"></h1>
+    <div id="offer-site"></div>
+    <strong id="offer-user"></strong>
+    <label id="folder-label" for="folder-button">Save in</label>
+    <button id="folder-button" aria-expanded="false" aria-controls="folder-list">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6a2 2 0 0 1 2-2h6l3 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/></svg>
+      <span id="folder-name"></span>
+    </button>
+    <p id="folder-reason"></p>
+    <div id="folder-list" hidden>
+      <input type="search" id="folder-search" aria-label="Search groups" placeholder="Search groups or paths" autocomplete="off">
+      <div id="folder-rows"></div>
+    </div>
+    <div id="offer-actions"><button id="later">Not now</button><button id="apply-offer"></button></div>
+    <button id="mute-offer">Never suggest for this site</button>
   </section>
   <p id="notice" hidden></p>
   <button id="unlock" hidden>Unlock in RustPass</button>

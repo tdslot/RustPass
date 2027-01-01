@@ -25,8 +25,13 @@ function showPairingId(id) {
   line.textContent = id ? "Pairing ID · " + id : "";
 }
 const notes = {
-  reviewing:"Check the account and destination group in RustPass.",
-  received:"Sent to RustPass. Check the desktop window. Unchanged or ambiguous logins are skipped.",
+  reviewing:"Checking this account…",
+  setup:"In RustPass, open Vault settings → Browsers. Enable “Save and update logins in Firefox” for this pairing, apply and save the test vault.",
+  skipped:"No change suggested. The login may already match or need manual review.",
+  saved:"Login added. Save the vault if auto-save is off.",
+  updated:"Password updated. Save the vault if auto-save is off.",
+  dismissed:"Nothing changed.",
+  offerBusy:"Checking connection. Try again in a moment.",
   saveError:"Unable to review. Reopen the popup and check the test login.",
   limit:"The test vault exceeds the listing size limit.",
   disabled:"Search is off. Choose Pair & fill when pairing in RustPass.",
@@ -64,7 +69,61 @@ el("save-demo").onclick = event => {
 el("mute-save").onclick = event => {
   if (event.isTrusted && listing?.save) view.postMessage({savePreference:listing.save.muted?"resume":"mute"});
 };
+let offer, chosen;
+function pickFolder(folder) {
+  chosen=folder;
+  el("folder-name").textContent=folder?.path || "Choose a group";
+  el("folder-reason").textContent=offer.update?"This login stays in its current group.":folder?.reason||"";
+  el("apply-offer").disabled=!folder;
+  el("folder-list").hidden=true;
+  el("folder-button").setAttribute("aria-expanded","false");
+}
+function listFolders(){
+  const terms=el("folder-search").value.toLowerCase().split(/[\s/]+/).filter(Boolean);
+  const rows=el("folder-rows");
+  rows.textContent="";
+  const matches=offer.folders.filter(f=>terms.every(word=>f.path.toLowerCase().includes(word)));
+  for(const folder of matches){
+    const row=document.createElement("button");
+    row.textContent=folder.path;
+    row.onclick=()=>{pickFolder(folder);el("folder-button").focus()};
+    rows.append(row);
+  }
+  if(!matches.length) rows.textContent="No matching groups";
+}
+el("folder-search").oninput=listFolders;
+el("folder-button").onclick=()=>{
+  if(!offer || offer.update) return;
+  if(!el("folder-list").hidden) return pickFolder(chosen);
+  el("folder-list").hidden=false;
+  el("apply-offer").disabled=true;
+  el("folder-button").setAttribute("aria-expanded","true");
+  el("folder-search").value="";
+  listFolders();
+  el("folder-search").focus();
+};
+function renderOffer(data){
+  clearSearch();
+  offer=data;
+  el("offer").hidden=false;
+  el("offer-title").textContent=data.update?"Update password?":"Save this login?";
+  el("offer-site").textContent=data.origin;
+  el("offer-user").textContent=data.login;
+  el("folder-label").textContent=data.update?"Saved in":"Save in";
+  el("folder-button").disabled=data.update;
+  el("apply-offer").textContent=data.update?"Update password":"Save login";
+  pickFolder(data.folders.find(f=>f.id===data.selected));
+}
+for(const [id,action] of [["apply-offer","apply"],["later","cancel"],["mute-offer","mute"]]){
+  el(id).onclick=event=>{
+    if(!event.isTrusted || !offer || (action==="apply" && !chosen)) return;
+    view.postMessage({offerAction:action,folder:chosen?.id});
+  };
+}
 function clearSearch() {
+  offer=chosen=undefined;
+  el("offer").hidden=true;
+  for(const id of ["offer-site","offer-user","folder-name","folder-reason","folder-rows"]) el(id).textContent="";
   closeEditor();
   el("save-tools").hidden = true;
   preview.reset();
@@ -113,8 +172,10 @@ el("query").oninput = renderMatches;
 view.onMessage.addListener(message => {
   if (message.event) {
     el("title").hidden = el("detail").hidden = true;
+    if(message.event==="offer") return renderOffer(message);
+    if(message.event==="offerBusy"){el("notice").hidden=false;el("notice").textContent=notes.offerBusy;return}
     if (message.event === "entries") {
-      closeEditor();
+      clearSearch();
       listing = message;
       el("save-tools").hidden = !message.save;
       el("save-demo").hidden = !message.save?.demo || message.save.muted;
@@ -133,7 +194,7 @@ view.onMessage.addListener(message => {
   }
   const state = typeof message === "string" ? message : message.state;
   if (state !== "connected") clearSearch();
-  el("title").hidden = el("detail").hidden = !!listing || !el("notice").hidden;
+  el("title").hidden = el("detail").hidden = !!listing || !!offer || !el("notice").hidden;
   showPairingId(state === "connected" ? message.shortId : null);
   document.body.dataset.state = state;
   [el("badge").textContent,el("title").textContent,el("detail").textContent] = labels[state];

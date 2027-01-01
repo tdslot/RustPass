@@ -117,6 +117,7 @@ pub(super) struct BrowserServerState {
     rx: Option<mpsc::Receiver<IncomingBrowserRequest>>,
     pub(super) status: BrowserServerStatus,
     attempted_start: bool,
+    offer: Option<Box<save::Offer>>,
     prompts: VecDeque<ActiveBrowserPrompt>,
 }
 
@@ -190,6 +191,7 @@ impl BrowserServerState {
     }
 
     pub(super) fn stop(&mut self) {
+        self.offer = None;
         self.server = None;
         self.rx = None;
         self.status = BrowserServerStatus::Disabled;
@@ -228,6 +230,13 @@ impl RustPassApp {
             ctx,
         );
 
+        if self.browser.offer.as_ref().is_some_and(|offer| {
+            !self.active_session().is_some_and(|session| {
+                session.db.as_ref().is_some_and(|db| offer.live(db, session.id))
+            })
+        }) {
+            self.browser.offer = None;
+        }
         let mut incoming = Vec::new();
         if let Some(ref rx) = self.browser.rx {
             while let Ok(req) = rx.try_recv() {
@@ -496,6 +505,57 @@ impl RustPassApp {
                         })
                     });
                 let _ = req.reply_tx.send(resp);
+            }
+            "rustpass-plan-login" | "rustpass-apply-login" | "rustpass-cancel-login" => {
+                let denied = json!({"error":"Browser save unavailable","errorCode":"8"});
+                let Some(session) = self.active_session() else {
+                    let _ = req.reply_tx.send(denied);
+                    return;
+                };
+                let Some(db) = session.db.as_ref() else {
+                    let _ = req.reply_tx.send(denied);
+                    return;
+                };
+                let Some(scope) = search::Scope::parse(db, &req.inner).filter(|s| s.may_save(db)) else {
+                    let _ = req.reply_tx.send(denied);
+                    return;
+                };
+                let hash = database_hash(db);
+                if action == "rustpass-plan-login" {
+                    let Some((offer, mut response)) = save::Offer::plan(db, session.id, scope, &req.inner) else {
+                        let _ = req.reply_tx.send(json!({"hash":hash,"skipped":true}));
+                        return;
+                    };
+                    self.browser.offer = Some(Box::new(offer));
+                    ctx.request_repaint_after(std::time::Duration::from_secs(60));
+                    response["hash"] = json!(hash);
+                    let _ = req.reply_tx.send(response);
+                    return;
+                }
+                if !self.browser.offer.as_ref().is_some_and(|o| o.matches(&scope, &req.inner)) {
+                    let _ = req.reply_tx.send(denied);
+                    return;
+                }
+                let Some(offer) = self.browser.offer.take() else { return };
+                if action == "rustpass-cancel-login" {
+                    let _ = req.reply_tx.send(json!({"hash":hash,"cancelled":true}));
+                    return;
+                }
+                let mut autosave = false;
+                let applied = self.active_session_mut().and_then(|session| {
+                    offer.commit(session.db.as_mut()?, session.id, &req.inner)?;
+                    session.mark_dirty();
+                    autosave = session.path.is_some();
+                    Some(())
+                });
+                if applied.is_none() {
+                    let _ = req.reply_tx.send(denied);
+                    return;
+                }
+                let _ = req.reply_tx.send(json!({"hash":hash,"applied":true}));
+                if autosave && self.settings.auto_save_on_change {
+                    self.save_active_vault(false);
+                }
             }
             "rustpass-review-login" => {
                 let Some(session) = self.active_session() else {

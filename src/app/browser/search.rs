@@ -110,6 +110,15 @@ impl Scope {
     pub(super) fn valid(&self, db: &Database) -> bool {
         self.hash == database_hash(db) && search_allowed(db, &self.id, &self.key)
     }
+    pub(super) fn may_save(&self, db: &Database) -> bool {
+        self.valid(db) && crate::proxy::browser_connections(db)
+            .and_then(|map| map.get(&self.id).map(|item| item.browser_save)) == Some(true)
+    }
+
+    pub(super) fn matches_pair(&self, other: &Self) -> bool {
+        self.id == other.id && self.hash == other.hash && self.target == other.target
+    }
+
     pub(super) fn list(&self, db: &Database) -> Value {
         let entries: Vec<_> = db
             .all_entries(false)

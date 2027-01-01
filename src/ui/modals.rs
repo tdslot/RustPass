@@ -1729,6 +1729,7 @@ pub struct DbSettingsModal {
     page: VaultPage,
     connections: Option<std::collections::BTreeMap<String, crate::proxy::BrowserConnection>>,
     revoked: Vec<(String, crate::proxy::BrowserConnection)>,
+    save_changes: std::collections::BTreeMap<String, bool>,
     fill_changes: std::collections::BTreeMap<String, bool>,
     initial_tuning: (u64, u64, u32),
     pub open: bool,
@@ -1782,6 +1783,7 @@ impl DbSettingsModal {
         self.connections = crate::proxy::browser_connections(db);
         self.revoked.clear();
         self.fill_changes.clear();
+        self.save_changes.clear();
         self.page = VaultPage::General;
         self.initial_tuning = self.tuning();
     }
@@ -1793,6 +1795,7 @@ impl DbSettingsModal {
     fn has_changes(&self, db: &Database) -> bool {
         !self.revoked.is_empty()
             || !self.fill_changes.is_empty()
+            || !self.save_changes.is_empty()
             || self.db_name != db.meta.database_name
             || self.db_description != db.meta.database_description
             || self.default_username != db.meta.default_username
@@ -1980,6 +1983,17 @@ impl DbSettingsModal {
                     if enabled && !connection.quick_fill {
                         ui.label(RichText::new(t.browser_quick_warning).color(palette.warning));
                     }
+                    let mut save = self.save_changes.get(id).copied().unwrap_or(connection.browser_save);
+                    if ui.checkbox(&mut save, "Save and update logins in Firefox").changed() {
+                        if save == connection.browser_save {
+                            self.save_changes.remove(id);
+                        } else {
+                            self.save_changes.insert(id.clone(), save);
+                        }
+                    }
+                    if save && !connection.browser_save {
+                        ui.label(RichText::new("Trust this extension to see group paths and approve writes without a desktop prompt. Test vaults only.").color(palette.warning));
+                    }
                 }
             });
         }
@@ -2098,6 +2112,7 @@ impl DbSettingsModal {
     fn apply_to(&self, db: &mut Database) {
         let ids = self.revoked.iter().map(|(id, _)| id.clone()).collect();
         crate::proxy::update_browser_connections(db, &ids, &self.fill_changes);
+        crate::proxy::set_browser_save(db, &self.save_changes);
         db.meta.database_name.clone_from(&self.db_name);
         db.meta
             .database_description
@@ -2357,10 +2372,13 @@ mod tests {
         assert!(!draft.has_changes(&db));
         assert!(!draft.connections.as_ref().unwrap()["first"].quick_fill);
         draft.fill_changes.insert("first".into(), true);
+        draft.save_changes.insert("first".into(), true);
         draft.apply_to(&mut db);
         draft.load_from(&db);
         let connections = draft.connections.as_ref().unwrap();
         assert!(connections["first"].quick_fill);
+        assert!(connections["first"].browser_save);
+        assert!(!connections["second"].browser_save);
         assert!(!connections["second"].quick_fill);
         draft.fill_changes.insert("first".into(), false);
         draft.apply_to(&mut db);

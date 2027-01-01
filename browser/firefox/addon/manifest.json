@@ -1,13 +1,13 @@
 {
   "manifest_version": 2,
   "name": "RustPass Browser · Search Lab",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "icons": {"16": "icon.svg", "32": "icon.svg", "48": "icon.svg", "96": "icon.svg"},
   "description": "Firefox connection prototype for disposable RustPass vaults. Fill a login or review a save in RustPass.",
   "browser_specific_settings": {"gecko": {"id": "firefox-lab@rustpass.invalid", "data_collection_permissions": {"required": ["none"]}}},
   "permissions": ["nativeMessaging", "activeTab", "scripting", "menus", "storage", "http://127.0.0.1/*", "http://localhost/*"],
   "background": {"scripts": ["nacl-fast.js", "channel.js", "form.js", "search.js", "pairings.js", "save.js", "background.js", "inline-background.js"], "persistent": true},
-  "content_scripts": [{"matches":["http://127.0.0.1/*","http://localhost/*"],"js":["countdown.js","inline.js"],"run_at":"document_idle"}],
+  "content_scripts": [{"matches":["http://127.0.0.1/*","http://localhost/*"],"js":["countdown.js","inline.js","orbit-save.js"],"run_at":"document_idle"}],
   "browser_action": {"default_popup": "popup.html", "default_icon": "icon.svg"},
   "content_security_policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; object-src 'none'"
 }

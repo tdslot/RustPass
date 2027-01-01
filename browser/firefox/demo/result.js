@@ -24,5 +24,5 @@ document.getElementById("success").onclick=()=>{
     return;
   }
   form.dataset.rustpassLab="success";
-  result.textContent="Test sign-in successful. Open RustPass in the toolbar and choose “Review login from test form”.";
+  result.textContent="Test sign-in successful. Checking RustPass…";
 };

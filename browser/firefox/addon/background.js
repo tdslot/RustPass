@@ -14,6 +14,7 @@ function popupStatus() {
 function update(next) {
   state = next;
   pruneFlows(next);
+  if (next!=="connected" && typeof clearOffer==="function") clearOffer();
   if (next !== "connected") selections.clear();
   for (const view of views) {
     try { view.postMessage(view.name.startsWith("inline:") ? state : popupStatus()); } catch { views.delete(view); }
@@ -174,6 +175,7 @@ browser.runtime.onConnect.addListener(view => {
   view.onMessage.addListener(cmd => {
     // Only a deliberate popup action may request desktop attention.
     // Never carry that intent over a reconnect or a scheduled status check.
+    if (cmd?.offerAction) { void settleOffer(view,cmd); return; }
     if (cmd?.reviewLogin || cmd?.savePreference) { void requestSave(view,cmd); return; }
     if (cmd?.fill) { void fillSelection(view,cmd.fill); return; }
     if (cmd === "unlock" && state === "locked" && connection) {
