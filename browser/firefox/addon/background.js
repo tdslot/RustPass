@@ -15,7 +15,7 @@ function update(next) {
   state = next;
   if (next !== "connected") selections.clear();
   for (const view of views) {
-    try { view.postMessage(popupStatus()); } catch { views.delete(view); }
+    try { view.postMessage(view.name.startsWith("inline:") ? state : popupStatus()); } catch { views.delete(view); }
   }
 }
 function schedule(delay) {
@@ -162,6 +162,7 @@ async function poll(pair, triggerUnlock = false) {
 
 // Only the packaged popup can request pairing. Never send keys or hashes to it.
 browser.runtime.onConnect.addListener(view => {
+  if (view.name.startsWith("inline:") && acceptInline(view)) return;
   if (view.sender?.id !== browser.runtime.id ||
       view.sender.url !== browser.runtime.getURL("popup.html") || view.name !== "status") {
     view.disconnect();

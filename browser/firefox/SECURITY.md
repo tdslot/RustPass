@@ -77,3 +77,25 @@ The legacy KeePassXC-Browser path is unchanged.
 For isolated login steps only the requested field goes to the form. TOTP
 is generated on demand in RustPass. The seed is never sent. A compromised
 authorized client could request each field separately. Use disposable data.
+
+## Inline experiment
+
+The extension now also accepts an inline port from its top-frame content
+script. It checks the active tab and origin, sends only exact-origin matches
+and accepts fill or unlock requests. It cannot pair or browse unrelated
+sites inline. A manual assignment binds one visible empty input, including
+on a page without a form. Passwords still require a password input.
+Before filling, the script rechecks the document, URL, form and field.
+
+The closed shadow tree reduces accidental DOM interference. It is not a
+trusted browser surface. A page can spoof or obscure the controls, observe
+keystrokes, and read filled fields. Never enter secrets in the inline
+filter. Avoid real accounts and real management consoles in this lab.
+
+After a successful inline fill, storage.local keeps up to 200 records of
+hashed pairing/site, path, input structure and entry identifiers, plus
+the assigned role, count and ordering. These are local usage metadata.
+Hashes can reveal patterns and do not anonymize predictable inputs.
+No search terms, field values or OTP seeds are recorded. A learned choice
+only affects ordering or field selection after a click. It cannot authorize
+a different origin. Clear learned choices separately from revoking pairings.

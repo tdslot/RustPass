@@ -120,3 +120,13 @@ el("unlock").onclick = event => {
 };
 el("pair").onclick = () => view.postMessage("pair");
 el("retry").onclick = () => view.postMessage("retry");
+
+if(browser.storage){
+  browser.storage.local.get("position").then(r=>{el("position").value=r.position||"auto"});
+  el("position").onchange=e=>browser.storage.local.set({position:e.target.value});
+  el("forget").onclick=async e=>{
+    if(!e.isTrusted) return;
+    await browser.storage.local.remove("history");
+    el("forget").textContent="Choices cleared";
+  };
+}

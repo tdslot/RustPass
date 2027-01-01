@@ -1,6 +1,6 @@
 "use strict";
 
-// Only a live popup may start a selection. An approval can outlive popup focus.
+// Only a live picker may start a selection. An approval can outlive popup focus.
 const selections = new Map();
 const siteAllowed = url => !url.username && !url.password &&
   (url.protocol === "https:" || (url.protocol === "http:" &&
@@ -21,6 +21,10 @@ async function listFor(view,c,pair) {
   let tab;
   try { tab = await currentTab(); } catch {}
   if (!tab) return notify(view,"unsupported");
+  const inline=view.name?.startsWith("inline:");
+  if (inline && (tab.id!==view.sender.tab.id || new URL(tab.url).origin!==new URL(view.sender.url).origin))
+    return notify(view,"expired");
+  if (!inline && typeof installInline==="function") await installInline(tab.id).catch(()=>{});
   const origin = new URL(tab.url).origin;
   const request = {hash:pair.hash, keys:[{id:pair.id,key:pair.key}], submitUrl:origin};
   const result = await c.channel.call("get-database-entries",request);
@@ -29,14 +33,34 @@ async function listFor(view,c,pair) {
   if (result.success !== "true" || result.hash !== pair.hash || !Array.isArray(result.entries))
     return notify(view,"disabled");
   const token = crypto.randomUUID();
-  let documentId, field;
+  let documentId, field, hints, manual;
   try {
     const [frame] = await browser.scripting.executeScript({
-      target:{tabId:tab.id,frameIds:[0]},func:rustPassForm,args:[origin,token,null]
+      target:{tabId:tab.id,frameIds:[0]},func:rustPassForm,args:[origin,token,null,inline?view.name:null]
     });
+    if (inline && frame?.result===false) return notify(view,"noform");
     if (!frame?.result || frame.frameId !== 0) throw new Error();
     documentId = frame.documentId;
     field = frame.result;
+    if (inline) {
+      const {shape,kind,role}=frame.result;
+      if (!shape) return notify(view,"expired");
+      field=kind;
+      manual=role;
+      try {
+        hints=await hintsFor(pair,tab,shape);
+        const remembered=hints.rows.find(r=>r.form===hints.form && r.path===hints.path)?.role;
+        if (!manual && remembered) {
+          const [bound]=await browser.scripting.executeScript({
+            target:{tabId:tab.id,frameIds:[0]},func:rustPassForm,
+            args:[origin,token,null,view.name,remembered]});
+          if (bound?.result?.shape!==shape || bound.result.kind!==remembered)
+            return notify(view,"expired");
+          field=manual=remembered;
+        }
+      } catch { /* Optional learning must not prevent a normal selection. */ }
+      if (!["login","username","password","otp"].includes(field)) return notify(view,"noform");
+    }
   } catch { return notify(view,"unsupported"); }
   if (connection !== c || !views.has(view)) return;
   const entries = [];
@@ -44,10 +68,13 @@ async function listFor(view,c,pair) {
     if (typeof item?.title !== "string" || typeof item.url !== "string" ||
         typeof item.uuid !== "string" || !/^[a-f0-9-]{36}$/.test(item.uuid)) continue;
     const url = new URL(item.url);
+    if (inline && url.origin!==origin) continue;
     if (siteAllowed(url) && url.origin === item.url)
       entries.push({uuid:item.uuid,title:item.title,url:url.origin,related:item.related===true});
   }
-  selections.set(view,{tab,token,documentId,origin,entries,field});
+  if (hints) await rankMatches(entries,hints).catch(()=>{});
+  if (connection!==c || !views.has(view)) return;
+  selections.set(view,{tab,token,documentId,origin,entries,field,hints,manual,inline});
   notify(view,"entries",{origin,entries,field});
 }
 
@@ -95,6 +122,7 @@ async function fillSelection(view,uuid) {
     const target = documentId ? {tabId:tab.id,documentIds:[documentId]} : {tabId:tab.id,frameIds:[0]};
     const [frame]=await browser.scripting.executeScript({target,func:rustPassForm,
       args:[origin,token,credentials]});
+    if (frame?.result===true && session.hints) await rememberFill(session,item).catch(()=>{});
     notify(view,frame?.result===true?"filled":"noform");
   } catch {
     notify(view,"expired");

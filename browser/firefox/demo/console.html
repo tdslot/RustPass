@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Orbit · Compact console</title>
+<style>
+body{margin:0;background:#011b18;color:#effff9;display:grid;place-items:center;min-height:100vh;font:14px system-ui}
+main{width:min(380px,92vw)}p{color:#afd3ca;line-height:1.55}
+label{display:grid;grid-template-columns:90px 152px;align-items:center;margin:18px 0}
+input{height:24px;border:1px solid #35766a;background:#062823;color:inherit;box-sizing:border-box;border-radius:4px}
+button{border:none;color:#011b18;background:#19f2ce;border-radius:6px;font-weight:bold;padding:9px 20px}
+a{color:#19f2ce}
+</style>
+<main>
+<h1>Console login</h1>
+<p>RustPass lab · Synthetic data only. Right-click an input and choose RustPass. This page has no form or submit action.</p>
+<label>Username<input id="account" type="text" autocomplete="off"></label>
+<label>Password<input id="secret" type="password" autocomplete="off"></label>
+<a href="console.html">Clear fields</a>
+</main>
+</html>

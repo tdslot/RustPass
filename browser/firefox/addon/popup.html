@@ -21,6 +21,15 @@
   <button id="unlock" hidden>Unlock in RustPass</button>
   <button id="pair" hidden>Pair test vault</button>
 </main>
+<details>
+  <summary>Inline autofill</summary>
+  <label>Icon position <select id="position">
+    <option value="auto">Auto</option><option value="inside">Inside</option>
+    <option value="outside">Outside</option><option value="hidden">Hidden</option>
+  </select></label>
+  <button id="forget">Clear learned choices</button>
+  <p>Applies to all test vaults in this Firefox profile.</p>
+</details>
 <footer><span>Firefox lab · Test vaults only</span><button id="retry">Reconnect</button></footer>
 <script src="popup.js"></script>
 </html>

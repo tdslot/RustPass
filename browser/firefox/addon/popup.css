@@ -30,3 +30,9 @@ body[data-state=connected] main svg { display:none }
 #results span { grid-column:1; color:#b4cec8; font:400 12px system-ui }
 #results b { grid-column:2; grid-row:1/3; align-self:center }
 #notice { margin-top:12px }
+
+details{padding:10px 16px;border-bottom:1px solid #215149}
+summary{cursor:pointer;color:var(--mint);font-weight:600}
+details label{display:flex;align-items:center;justify-content:space-between;margin:10px 0}
+select{font:inherit;color:inherit;background:#011b18;border:1px solid #387266;padding:6px;border-radius:6px}
+#forget{padding-left:0}

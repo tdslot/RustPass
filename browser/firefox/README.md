@@ -72,7 +72,7 @@ deny. The fields must stay empty. Repeat and navigate away before approval.
 Stop the local server with Ctrl+C.
 
 Only regular HTTPS sites and loopback HTTP are supported. Select one login
-per click. No auto-submit, inline menu or iframe support. The test form
+per click. No auto-submit or iframe support. The test form
 blocks submission. An enabled pairing can list eligible titles, UUIDs
 and origins while unlocked. Reopen the popup to refresh after edits.
 Listings over 480 KiB are rejected, narrow search terms to see past the
@@ -83,7 +83,7 @@ first 50 results in supported vaults.
 Run Node 22+ from this directory. Set RP_BIN to the absolute directory
 containing the RustPass CLI and proxy to include the standalone transport test.
 
-    node --test background.test.cjs search.test.cjs
+    node --test background.test.cjs search.test.cjs inline.test.cjs
     test_deps=$(mktemp -d)
     npm install --ignore-scripts --prefix "$test_deps" fake-indexeddb@6.2.9
     NODE_PATH="$test_deps/node_modules" node --test pairings.test.cjs
@@ -94,10 +94,9 @@ compatibility and rejection of invalid replies. Fake host tests cover
 desktop lifecycle transitions. Neither replaces a live Firefox GUI test.
 
 The Firefox-only Manifest V2 persistent background page keeps the port
-and session state alive when the popup closes. No storage permissions,
-remote scripts, persistent content scripts or external messaging listeners.
+and session state alive when the popup closes. No remote scripts or external messaging listeners.
 The activeTab and scripting permissions allow temporary top-frame access
-after opening the toolbar popup.
+after opening the toolbar popup or selecting a context menu item.
 The manifest allows only the lab extension ID at the native host.
 Vendored addon/nacl-fast.js and addon/LICENSE come from tweetnacl 1.0.3
 (unmodified npm package). See SECURITY.md for limits.
@@ -119,3 +118,29 @@ either server. Open the popup on each step. Use a synthetic TOTP in Orbit
 for the last one. The demo never submits. The lab supports one visible
 autocomplete=username, current-password or one-time-code control per step.
 No HOTP, SMS retrieval, split-code widgets or auto-submit.
+
+
+## Inline lab 0.6.0
+
+Reload the temporary extension and refresh the actual test pages. The separate
+inline.html design mockup uses read-only controls and synthetic data. Use the
+server above and open / for the working integration. Only use fake logins.
+
+* Click the keyhole to list exact-origin titles. Filter by title, use arrows
+  and Enter, or press Escape. A locked vault offers Unlock in RustPass.
+* Open /otp.html with a test TOTP. Check that only the code is inserted.
+* Open /console.html. Right-click Username, choose RustPass → Fill username
+  and select an entry. Repeat with Fill password on the password field.
+  Reload and click the field icons to test the remembered assignments.
+* Check another port before adding its URL. No entry should be offered inline.
+  For other sites or related addresses use the toolbar popup.
+* In the toolbar popup expand Inline autofill to choose Auto, Inside, Outside
+  or Hidden. Inside can hide the icon if there is no safe space. Hidden
+  leaves the native context menu available. Clear learned choices resets
+  ranking and field choices across the profile without removing pairings.
+
+The menus permission enables the native context menu. Storage keeps local
+preferences. Content scripts run automatically on HTTP localhost and
+127.0.0.1 (all ports). For a regular HTTPS test page open the connected
+toolbar popup once after each navigation or use the context menu. The
+extension requests no permanent HTTPS host permissions.

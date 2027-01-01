@@ -1,7 +1,7 @@
 "use strict";
 
 // Isolated top frame only. Bind the exact controls before asking for credentials.
-function rustPassForm(origin, token, credentials) {
+function rustPassForm(origin, token, credentials, picker, learned) {
   if (window !== top || location.origin !== origin || document.visibilityState !== "visible") return false;
   const marker = "__rustPassDocument";
   function visible(field) {
@@ -33,15 +33,49 @@ function rustPassForm(origin, token, credentials) {
       return {kind:"username",fields:[user]};
     }
   }
-  const current=inspect();
+  const previous=globalThis[marker];
+  if (credentials) {
+    picker=previous?.picker;
+    learned=previous?.learned;
+  }
+  const target=picker && globalThis.__rpTarget;
+  const input=target?.input;
+  const role=target?.role || learned;
+  let shape;
+  let current;
+  if (picker) {
+    if (target?.name!==picker || target.href!==location.href || !(input instanceof HTMLInputElement) ||
+        !input.isConnected || !visible(input) || input.matches(":disabled")) return false;
+    const form=input.form;
+    if (form && (new URL(form.action||location.href).origin!==origin ||
+        [...form.elements].some(f=>f.hasAttribute("formaction")))) return false;
+    const fields=[...(form?.elements||document.querySelectorAll("input"))]
+      .filter(f=>f instanceof HTMLInputElement && visible(f));
+    const tags=input.autocomplete.split(/\s+/);
+    if (tags.includes("new-password") || fields.some(f=>f.autocomplete.split(/\s+/).includes("new-password")))
+      return false;
+    shape=JSON.stringify([form?.id,form?.name,fields.indexOf(input),
+      fields.slice(0,50).map(f=>[f.type,f.id,f.name,f.autocomplete].map(v=>v?.slice(0,80)))]);
+    if (role) {
+      const allowed={username:["text","email","tel"],password:["password"],otp:["number","text","tel","password"]};
+      if (!Object.hasOwn(allowed,role) || !allowed[role].includes(input.type) || input.value ||
+          (tags.includes("one-time-code") && role!=="otp") ||
+          (tags.includes("current-password") && role!=="password")) return false;
+      current={kind:role,fields:[input]};
+    } else {
+      current=inspect();
+      if (!current?.fields.includes(input)) current=undefined;
+    }
+  } else current=inspect();
   if (!credentials) {
     if (!globalThis[marker]) addEventListener("pagehide",()=>{delete globalThis[marker];},{once:true});
-    globalThis[marker]={token,href:location.href,current};
+    globalThis[marker]={token,href:location.href,current,picker,learned,shape};
+    if (picker) return {kind:current?.kind||"none",shape,role};
     return current?.kind || "none";
   }
   const binding=globalThis[marker];
   delete globalThis[marker];
-  if (binding?.token!==token || binding.href!==location.href || !current ||
+  if (binding?.token!==token || binding.href!==location.href || binding.shape!==shape || !current ||
       binding.current?.kind!==current.kind ||
       current.fields.some((f,i)=>f!==binding.current.fields[i])) return false;
   const values = current.kind==="login" ? [credentials.login,credentials.password] :
