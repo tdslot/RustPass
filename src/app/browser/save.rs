@@ -124,6 +124,45 @@ impl Plan {
     }
 }
 
+// Titles are display labels only. Origin matching always uses the full site.
+fn suggested_title(site: &str) -> Option<String> {
+    let url = url::Url::parse(site).ok()?;
+    let host = url.host_str()?;
+    let address = site.split_once("://")?.1;
+    if url.domain().is_none() || url.port().is_some() || !host.contains('.') {
+        return Some(address.to_owned());
+    }
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    let Some(domain) = psl::domain_str(host) else { return Some(host.into()) };
+    if host != domain {
+        return Some(host.into());
+    }
+    let label = domain.split('.').next()?;
+    if label.starts_with("xn--") {
+        return Some(host.into());
+    }
+    Some(match label {
+        "github" => "GitHub".into(),
+        "gitlab" => "GitLab".into(),
+        "paypal" => "PayPal".into(),
+        _ => {
+            let mut name = label.to_owned();
+            name.get_mut(..1)?.make_ascii_uppercase();
+            name
+        }
+    })
+}
+
+fn checked_title(raw: &str) -> Option<String> {
+    let title = raw.trim();
+    if title.is_empty() || title.chars().count() > 128 ||
+        title.chars().any(|c| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+    {
+        return None;
+    }
+    Some(title.to_owned())
+}
+
 /// One use, bound to the originating vault session, pairing, site and original entry.
 pub(super) struct Offer {
     ticket: Uuid,
@@ -144,7 +183,7 @@ impl Offer {
                 "id":folder.id.to_string(), "path":folder.path, "reason":folder.reason()
             })).collect();
         let response = serde_json::json!({
-            "ticket":ticket.to_string(), "update":update, "folders":folders,
+            "ticket":ticket.to_string(), "update":update, "title":review.title, "folders":folders,
             "selected":review.selected.map(|id| id.to_string())
         });
         if folders.is_empty() || response.to_string().len() > 400_000 {
@@ -171,6 +210,9 @@ impl Offer {
         if self.review.plan.existing.is_some() && self.review.selected != Some(folder) {
             return None;
         }
+        if self.review.plan.existing.is_none() && let Some(title) = req.get("title") {
+            self.review.title = checked_title(title.as_str()?)?;
+        }
         self.review.selected = Some(folder);
         self.review.apply(db, session)
     }
@@ -180,6 +222,7 @@ pub(super) struct Review {
     scope: Scope,
     session: Uuid,
     site: String,
+    title: String,
     login: String,
     password: ProtectedString,
     plan: Plan,
@@ -209,7 +252,7 @@ impl Review {
             plan.folders.iter().find(|f| f.id != db.root.uuid && f.rank.count > 0).map(|f| f.id)
         };
         Some(Self {
-            scope, session, site: site.into(), login: login.into(),
+            scope, session, site: site.into(), title: suggested_title(site)?, login: login.into(),
             password: ProtectedString::new(password), plan, selected,
             query: String::new(), deadline: Instant::now() + Duration::from_secs(60),
         })
@@ -280,7 +323,7 @@ impl Review {
             entry.password = self.password.clone();
             entry.times.touch_modified();
         } else {
-            let mut entry = Entry::new(self.site.split_once("://")?.1);
+            let mut entry = Entry::new(self.title.clone());
             entry.url = self.site.clone();
             entry.username = self.login.clone();
             entry.password = self.password.clone();
@@ -318,6 +361,16 @@ mod tests {
     }
 
     #[test]
+    fn smart_save_titles_preserve_endpoints_and_reject_invalid_labels() {
+        assert_eq!(suggested_title("https://www.github.com").as_deref(), Some("GitHub"));
+        assert_eq!(suggested_title("https://ilo.example.com").as_deref(), Some("ilo.example.com"));
+        assert_eq!(suggested_title("http://127.0.0.1:8787").as_deref(), Some("127.0.0.1:8787"));
+        assert!(checked_title("  ").is_none());
+        assert!(checked_title("a\nb").is_none());
+        assert!(checked_title(&"a".repeat(129)).is_none());
+    }
+
+    #[test]
     fn smart_save_browser_requires_explicit_grant_and_checks_ticket_and_folder() {
         let (mut db, session, mut req) = setup();
         let scope = Scope::parse(&db, &req).unwrap();
@@ -342,14 +395,23 @@ mod tests {
         grant(&mut db, true);
         let (offer, preview) = plan(&db, &req);
         req["ticket"] = preview["ticket"].clone();
+        assert_eq!(preview["title"], "GitLab");
+        req["title"] = json!("  Orbit · Work  ");
         offer.commit(&mut db, session, &req).unwrap();
         assert_eq!(db.root.entries.len(), 1);
+        assert_eq!(db.root.entries[0].title, "Orbit · Work");
         req["password"] = json!("replacement");
         let (offer, preview) = plan(&db, &req);
         assert_eq!(preview["update"], true);
         req["ticket"] = preview["ticket"].clone();
         req["folder"] = json!(Uuid::new_v4().to_string());
         assert!(offer.commit(&mut db, session, &req).is_none());
+        let (offer, preview) = plan(&db, &req);
+        req["ticket"] = preview["ticket"].clone();
+        req["folder"] = preview["selected"].clone();
+        req["title"] = json!("Ignored");
+        offer.commit(&mut db, session, &req).unwrap();
+        assert_eq!(db.root.entries[0].title, "Orbit · Work");
     }
 
     #[test]

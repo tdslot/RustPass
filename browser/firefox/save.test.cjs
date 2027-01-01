@@ -22,7 +22,7 @@ function lab() {
   }},scripting:{async executeScript({args,target}){
     assert.equal(target.documentIds[0],"doc");
     reads.push(args[1]);
-    return [{frameId:0,documentId:"doc",result:args[1]?{login:"demo",password:"sample"}:true}];
+    return [{frameId:0,documentId:"doc",result:args[1]?{login:"demo",password:"sample",siteName:"Orbit"}:{siteName:"Orbit"}}];
   }}};
   const h=vm.createContext({connection,browser,URL,setTimeout:()=>42,state:"connected",views:new Set([view]),
     selections:new Map([[view,session]]),pairing:{hash:"vault",id:"lab",key:"test"},
@@ -115,11 +115,11 @@ test("fixture requires successful, visible top-level demo fields before reading"
     document:{visibilityState:"visible",querySelector:()=>null}});
   vm.runInContext(source,ctx);
   assert.equal(ctx.testLogin(href,true,null),false);
-  ctx.document.querySelector=()=>form;
-  assert.equal(ctx.testLogin(href,false,null),true);
+  ctx.document.querySelector=selector=>selector.startsWith("meta")?{content:"Orbit"}:form;
+  assert.equal(ctx.testLogin(href,false,null).siteName,"Orbit");
   assert.equal(ctx.testLogin(href,false,"bound"),false);
   ctx.__rustPassDocument={token:"bound",href};
-  assert.equal(ctx.testLogin(href,false,"bound"),true);
+  assert.equal(ctx.testLogin(href,false,"bound").siteName,"Orbit");
   assert.equal(ctx.testLogin(href,false,"stale"),false);
   form.elements.push(user);
   assert.equal(ctx.testLogin(href,true,null),false);
@@ -188,13 +188,15 @@ test("Orbit success opens the toolbar automatically and only a confirmation comm
   assert.equal(data.selected,"work");
   assert.equal(data.login,"demo");
   assert(!JSON.stringify(data).includes("sample"));
-  const cmd={offerAction:"apply",folder:"personal"};
+  assert.equal(data.title,"Orbit");
+  const cmd={offerAction:"apply",folder:"personal",title:"Orbit · Work"};
   await l.h.settleOffer(l.view,cmd);
   assert.equal(l.messages.at(-1).event,"saved");
   await l.h.settleOffer(l.view,cmd);
   assert.equal(l.calls.length,2);
   assert.equal(l.calls[1].action,"rustpass-apply-login");
   assert.equal(l.calls[1].data.folder,"personal");
+  assert.equal(l.calls[1].data.title,"Orbit · Work");
   assert.equal(l.calls[1].data.password,undefined);
 });
 
@@ -235,9 +237,17 @@ test("toolbar shows the recommended path and keeps password updates in their gro
     assert(l.show());
     receive({event:"offer",...l.messages.at(-1).data});
     assert.equal(elements["folder-name"].textContent,"Work / Apps");
+    assert.equal(elements["entry-label"].hidden,mode==="update");
+    assert.equal(elements["entry-title"].value,mode==="save"?"Orbit":"");
     assert.equal(elements["folder-button"].disabled,mode==="update");
     assert.equal(elements["apply-offer"].textContent,mode==="save"?"Save login":"Update password");
     if(mode==="save"){
+      elements["entry-title"].value="  ";
+      elements["entry-title"].oninput();
+      assert.equal(elements["apply-offer"].disabled,true);
+      elements["entry-title"].value="Orbit · Work";
+      elements["entry-title"].oninput();
+      assert.equal(elements["apply-offer"].disabled,false);
       elements["folder-button"].onclick();
       elements["folder-search"].value="personal apps";
       elements["folder-search"].oninput();

@@ -20,7 +20,10 @@ function testLogin(href, read, token, click) {
       !f.checkVisibility({opacityProperty:true,visibilityProperty:true}))) return false;
   if (user.type!=="email" || user.autocomplete!=="username" ||
       pass.type!=="password" || pass.autocomplete!=="current-password") return false;
-  return read ? {login:user.value,password:pass.value} : true;
+  // Use the site label only on this known fixture. Never copy arbitrary tab titles.
+  const label=document.querySelector('meta[name="application-name"]')?.content?.trim();
+  const siteName=label && /^[\p{L}\p{N} ._-]{1,64}$/u.test(label) ? label : "";
+  return read ? {login:user.value,password:pass.value,siteName} : {siteName};
 }
 
 async function fixture(session,read) {
@@ -36,7 +39,9 @@ async function fixture(session,read) {
 async function saveOptions(session,pair) {
   session.preference="muteSave:"+await hintKey(pair.hash,pair.id,session.origin);
   const muted=(await browser.storage.local.get(session.preference))[session.preference]===true;
-  session.demo=!muted && await fixture(session,false).catch(()=>false)===true;
+  const probe=!muted && await fixture(session,false).catch(()=>false);
+  session.demo=!!probe;
+  session.siteName=probe?.siteName;
   return {muted,demo:session.demo};
 }
 
@@ -120,7 +125,8 @@ async function planOffer(c,pair,session,login,password){
   if (!setup && (reply.hash!==pair.hash || !reply.ticket || !Array.isArray(reply.folders) ||
       !reply.folders.length || !reply.folders.every(f=>typeof f.id==="string" && typeof f.path==="string")))
     return "saveError";
-  const data=setup?{}:{origin,login,update:reply.update===true,folders:reply.folders,selected:reply.selected};
+  const title=session.siteName || reply.title || origin.split("://")[1];
+  const data=setup?{}:{origin,login,title,update:reply.update===true,folders:reply.folders,selected:reply.selected};
   const o={pair,tab,origin,preference,data,setup,ticket:reply.ticket,shown:new Set()};
   pendingOffer=o;
   o.timer=setTimeout(()=>{
@@ -149,7 +155,8 @@ async function settleOffer(view,cmd){
     clearOffer();
     if (cmd.offerAction==="mute") await browser.storage.local.set({[o.preference]:true});
     const result=await c.channel.call(apply?"rustpass-apply-login":"rustpass-cancel-login",
-      {...authFor(o.pair,o.origin),ticket:o.ticket,folder:cmd.folder});
+      {...authFor(o.pair,o.origin),ticket:o.ticket,folder:cmd.folder,
+        ...(apply && !o.data.update ? {title:cmd.title ?? o.data.title} : {})});
     if (connection!==c) return;
     const ok=result.hash===o.pair.hash && (apply?result.applied:result.cancelled)===true;
     notify(view,!ok?"expired":apply?(o.data.update?"updated":"saved"):"dismissed");
@@ -179,6 +186,7 @@ async function orbitReview(message,sender){
     const values=await fixture(session,true);
     if (!values?.login || !values.password || values.login.length>256 || values.password.length>4096 ||
         connection!==c || pairing!==pair) return;
+    session.siteName=values.siteName;
     result=await planOffer(c,pair,session,values.login,values.password);
   } finally {
     if (connection===c) { c.busy=false; schedule(5000); }

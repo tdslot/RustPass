@@ -51,9 +51,11 @@ select{font:inherit;color:inherit;background:#062823;border:1px solid #387266;pa
 
 #offer{text-align:left;overflow-wrap:anywhere}
 #offer h1{font-size:20px;margin:0 0 12px}
-#offer-site,#folder-label,#folder-reason{color:#afcec7;font-size:13px}
+#offer-site,#entry-label,#folder-label,#folder-reason{color:#afcec7;font-size:13px}
 #offer-user{display:block;margin:4px 0 16px;font-size:15px}
-#folder-button,#folder-search{display:flex;gap:10px;align-items:center;background:#062823;width:100%;padding:10px 12px;margin:6px 0;color:inherit;border:1px solid #37665c;border-radius:9px;font:inherit;text-align:left}
+#entry-label{display:block;margin-bottom:12px}
+#entry-label #entry-title{color:#effffb;font-size:14px}
+#entry-title,#folder-button,#folder-search{display:flex;gap:10px;align-items:center;background:#062823;width:100%;padding:10px 12px;margin:6px 0;color:inherit;border:1px solid #37665c;border-radius:9px;font:inherit;text-align:left}
 body[data-state=connected] #folder-button svg{display:block;flex:none;background:none;width:18px;height:18px;padding:0;border-radius:0}
 #folder-button:enabled:after{content:"⌄";color:var(--mint);margin-left:auto}
 #folder-button:disabled{cursor:default}

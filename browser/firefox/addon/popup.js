@@ -70,11 +70,18 @@ el("mute-save").onclick = event => {
   if (event.isTrusted && listing?.save) view.postMessage({savePreference:listing.save.muted?"resume":"mute"});
 };
 let offer, chosen;
+function validTitle(){
+  const title=el("entry-title").value.trim();
+  return title && !/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(title);
+}
+el("entry-title").oninput=()=>{
+  el("apply-offer").disabled=!chosen || !validTitle() || !el("folder-list").hidden;
+};
 function pickFolder(folder) {
   chosen=folder;
   el("folder-name").textContent=folder?.path || "Choose a group";
   el("folder-reason").textContent=offer.update?"This login stays in its current group.":folder?.reason||"";
-  el("apply-offer").disabled=!folder;
+  el("apply-offer").disabled=!folder || (!offer.update && !validTitle());
   el("folder-list").hidden=true;
   el("folder-button").setAttribute("aria-expanded","false");
 }
@@ -109,6 +116,8 @@ function renderOffer(data){
   el("offer-title").textContent=data.update?"Update password?":"Save this login?";
   el("offer-site").textContent=data.origin;
   el("offer-user").textContent=data.login;
+  el("entry-label").hidden=data.update;
+  el("entry-title").value=data.update?"":data.title.slice(0,128);
   el("folder-label").textContent=data.update?"Saved in":"Save in";
   el("folder-button").disabled=data.update;
   el("apply-offer").textContent=data.update?"Update password":"Save login";
@@ -117,11 +126,14 @@ function renderOffer(data){
 for(const [id,action] of [["apply-offer","apply"],["later","cancel"],["mute-offer","mute"]]){
   el(id).onclick=event=>{
     if(!event.isTrusted || !offer || (action==="apply" && !chosen)) return;
-    view.postMessage({offerAction:action,folder:chosen?.id});
+    if(action==="apply" && !offer.update && !validTitle()) return;
+    view.postMessage({offerAction:action,folder:chosen?.id,
+      ...(action==="apply" && !offer.update ? {title:el("entry-title").value.trim()} : {})});
   };
 }
 function clearSearch() {
   offer=chosen=undefined;
+  el("entry-title").value="";
   el("offer").hidden=true;
   for(const id of ["offer-site","offer-user","folder-name","folder-reason","folder-rows"]) el(id).textContent="";
   closeEditor();
