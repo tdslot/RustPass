@@ -174,6 +174,11 @@ test("separate login steps fill only the bound username, password or OTP input",
     ["password","password","current-password",{password:"synthetic"},"synthetic"],
     ["otp","text","one-time-code",{otp:"012345"},"012345"]]){
     const field=new Input(type,autocomplete);
+    if(kind==="otp"){
+      // Firefox presents the HTML token but returns an empty IDL property.
+      field.autocomplete="";
+      field.getAttribute=name=>name==="autocomplete"?"one-time-code":null;
+    }
     field.form=form;
     form.elements=[field];
     assert.equal(run(origin,"token",null),kind);

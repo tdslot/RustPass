@@ -9,9 +9,11 @@ function rustPassForm(origin, token, credentials, picker, learned) {
       field.checkVisibility({opacityProperty:true, visibilityProperty:true}) &&
       field.getBoundingClientRect().width > 4 && field.getBoundingClientRect().height > 4;
   }
+  // Firefox can expose an empty property for a declared one-time-code.
+  const autocomplete=f=>(f.getAttribute?.("autocomplete") ?? f.autocomplete ?? "").toLowerCase();
   function inspect() {
     const inputs = [...document.querySelectorAll("input")].filter(visible);
-    const has = (field,kind) => field.autocomplete.split(/\s+/).includes(kind);
+    const has = (field,kind) => autocomplete(field).split(/\s+/).includes(kind);
     const passwords = inputs.filter(f => f.type==="password" && !has(f,"one-time-code"));
     const codes = inputs.filter(f => has(f,"one-time-code") && ["number","text","tel","password"].includes(f.type));
     if (passwords.length>1 || codes.length>1 || passwords.some(f=>has(f,"new-password"))) return;
@@ -71,11 +73,11 @@ function rustPassForm(origin, token, credentials, picker, learned) {
         [...form.elements].some(f=>f.hasAttribute("formaction")))) return false;
     const fields=[...(form?.elements||document.querySelectorAll("input"))]
       .filter(f=>f instanceof HTMLInputElement && visible(f));
-    const tags=input.autocomplete.split(/\s+/);
-    if (tags.includes("new-password") || fields.some(f=>f.autocomplete.split(/\s+/).includes("new-password")))
+    const tags=autocomplete(input).split(/\s+/);
+    if (tags.includes("new-password") || fields.some(f=>autocomplete(f).split(/\s+/).includes("new-password")))
       return false;
     shape=JSON.stringify([form?.id,form?.name,fields.indexOf(input),
-      fields.slice(0,50).map(f=>[f.type,f.id,f.name,f.autocomplete].map(v=>v?.slice(0,80)))]);
+      fields.slice(0,50).map(f=>[f.type,f.id,f.name,autocomplete(f)].map(v=>v?.slice(0,80)))]);
     if (role) {
       const allowed={username:["text","email","tel"],password:["password"],otp:["number","text","tel","password"]};
       if (!Object.hasOwn(allowed,role) || !allowed[role].includes(input.type) || input.value ||

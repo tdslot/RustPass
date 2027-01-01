@@ -62,8 +62,10 @@
   node("footer",panel,"↑ ↓ Navigate      ·      Enter Fill      ·      Esc Close");
   let port,input,entries=[],field,index,mode="auto",raf;
   const badges=new Map();
+  // Firefox can expose an empty property for a declared one-time-code.
+  const autocomplete=f=>(f.getAttribute?.("autocomplete") ?? f.autocomplete ?? "").toLowerCase();
   const allowed=f=>f instanceof HTMLInputElement && !f.disabled && !f.readOnly &&
-    /^(text|tel|email|number|password)$/.test(f.type) && !f.autocomplete.includes("new-password") &&
+    /^(text|tel|email|number|password)$/.test(f.type) && !autocomplete(f).includes("new-password") &&
     f.getClientRects().length>0 &&
     (f.checkVisibility?f.checkVisibility({opacityProperty:true,visibilityProperty:true}):
       getComputedStyle(f).visibility==="visible");
@@ -110,7 +112,7 @@
     const all=[...document.querySelectorAll("input")].filter(allowed);
     const passwordForms=new Set(all.filter(f=>f.type==="password").map(f=>f.form));
     const candidates=all.filter(f=> mode!=="hidden" &&
-      (f.type==="password" || /username|one-time-code/.test(f.autocomplete) ||
+      (f.type==="password" || /username|one-time-code/.test(autocomplete(f)) ||
        (["text","email","tel"].includes(f.type) && passwordForms.has(f.form))));
     for(const [f,button] of badges) if(!candidates.includes(f)){
       button.remove(); badges.delete(f); observer.unobserve(f);
