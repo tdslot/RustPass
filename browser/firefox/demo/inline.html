@@ -63,6 +63,23 @@ kbd{font:inherit;border:1px solid #37635c;padding:1px 4px;border-radius:4px}
 @media(max-width:800px){
 .art{display:none}main{display:block;max-width:410px;padding:46px 0 240px}
 header{flex-wrap:wrap;gap:12px}nav button{padding:8px 10px}h1{font-size:28px}}
+
+header{flex-wrap:wrap;gap:12px}
+.preview{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.preview label{font-size:13px;color:var(--muted);margin:0}
+.preview select{font:inherit;background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:8px;padding:7px}
+.launch{right:var(--offset,8px)}
+.field>input{padding-right:var(--reserve,54px)}
+.field.above .launch{top:-20px;right:0;height:28px;width:32px}
+.field.above .logo{width:19px;height:19px}
+@media(prefers-reduced-motion:no-preference){
+  .field.ready:not(.above) .launch{transition:right 150ms ease-out}
+  .field.above .launch{animation:appear 140ms ease-out}
+  @keyframes appear{from{opacity:0}to{opacity:1}}
+}
+.mock{position:absolute;top:50%;transform:translateY(-50%);right:8px;border-radius:8px;width:30px;height:30px;display:grid;place-items:center;background:#42335b;color:#dfcaff}
+.mock+.mock{right:46px;background:#293d59;color:#bbd9ff}
+@media(max-width:580px){.preview{width:100%;justify-content:space-between;gap:6px}.preview label{font-size:12px}.preview select{padding:5px}}
 </style>
 <svg style="position:absolute;width:0;height:0" aria-hidden="true">
 <defs>
@@ -76,6 +93,10 @@ header{flex-wrap:wrap;gap:12px}nav button{padding:8px 10px}h1{font-size:28px}}
 <header>
 <div class="row"><svg class="brand"><use href="#orbit"/></svg><b>Orbit</b></div>
 <nav aria-label="Preview state"><button>Sign in</button><button>OTP</button><button>Locked</button><button>Reset</button></nav>
+<div class="preview">
+<label>Other icons <select id="others"><option>0</option><option>1</option><option>2</option></select></label>
+<label>RustPass <select id="placement"><option>Auto</option><option>Above field</option></select></label>
+</div>
 </header>
 <main>
 <svg class="art" viewBox="-260 -260 520 520" aria-hidden="true">
@@ -133,6 +154,67 @@ for(let i=1;i<=95;i++){
   star.setAttribute("opacity",.2+i%6/8);
   $("#stars").append(star);
 }
+// Probe the visible area, without checking extension names or reading field values.
+function place(field){
+  const box=field.getBoundingClientRect();
+  const y=box.top+box.height/2;
+  if(y<0 || y>=innerHeight) return;
+  const launch=field.querySelector(".launch");
+  const input=field.querySelector("input");
+  let reserve=12, offset;
+  // Keep enough text space. Ignore our button even while it is moving.
+  for(let right=8;right<=88;right+=40){
+    const x=box.right-right-17;
+    const occupied=[-15,0,15].some(dx=>[-11,0,11].some(dy=>
+      document.elementsFromPoint(x+dx,y+dy).some(el=>
+        el!==input && el!==field && !el.contains(field) &&
+        !launch.contains(el) && !menu.contains(el) &&
+        el.getBoundingClientRect().width < box.width)));
+    if(occupied) reserve=right+42;
+    else if(offset===undefined && box.width-right-56>=200) offset=right;
+  }
+  const above=$("#placement").selectedIndex===1 || offset===undefined;
+  field.classList.toggle("above",above);
+  field.style.setProperty("--offset",(above?8:offset)+"px");
+  field.style.setProperty("--reserve",Math.max(reserve,above?12:offset+42)+"px");
+  field.classList.add("ready");
+}
+let frame;
+function schedule(){
+  if(frame) return;
+  frame=requestAnimationFrame(()=>{
+    frame=0;
+    document.querySelectorAll(".field").forEach(place);
+  });
+}
+function simulate(){
+  document.querySelectorAll(".mock").forEach(el=>el.remove());
+  const samples=[
+    ["Password manager",'<circle cx="8" cy="9" r="5"/><path d="m12 12 9 9m-4-4 3-3"/>'],
+    ["Email alias",'<rect x="2" y="5" width="20" height="14" rx="3"/><path d="m3 7 9 6 9-6"/>']
+  ];
+  for(const field of document.querySelectorAll(".field")){
+    for(const [name,path] of samples.slice(0,$("#others").selectedIndex)){
+      const icon=document.createElement("span");
+      icon.className="mock";
+      icon.title=name+" (simulation)";
+      icon.innerHTML='<svg viewBox="0 0 24 24">'+path+'</svg>';
+      field.append(icon);
+    }
+    place(field);
+  }
+}
+$("#others").onchange=simulate;
+$("#placement").onchange=schedule;
+addEventListener("resize",schedule);
+addEventListener("scroll",schedule,true);
+document.addEventListener("focusin",schedule);
+new ResizeObserver(schedule).observe($("#fields"));
+new MutationObserver(changes=>{
+  if(changes.some(c=>!menu.contains(c.target) &&
+    !(c.type==="attributes" && c.target.classList.contains("field")))) schedule();
+}).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:["class","style","hidden"]});
+
 function closeMenu(restore=false){
   menu.hidden=true;
   anchor?.classList.remove("active");
@@ -224,6 +306,7 @@ function show(mode, keep=false){
     launch.onclick=()=>anchor===field && !menu.hidden?closeMenu(true):openMenu(field);
     $("#fields").append(caption,field);
   }
+  simulate();
   openMenu($(".field"));
 }
 query.oninput=filter;
@@ -237,8 +320,8 @@ query.onkeydown=e=>{
 document.addEventListener("keydown",e=>{
   if(e.key==="Escape" && !menu.hidden) closeMenu(true);
 });
-document.addEventListener("pointerdown",e=>{if(!anchor.contains(e.target)) closeMenu()});
-document.addEventListener("focusin",e=>{if(!anchor.contains(e.target)) closeMenu()});
+document.addEventListener("pointerdown",e=>{if(anchor && !anchor.contains(e.target) && !e.target.closest(".preview")) closeMenu()});
+document.addEventListener("focusin",e=>{if(anchor && !anchor.contains(e.target) && !e.target.closest(".preview")) closeMenu()});
 $("#unlock button").onclick=()=>show(0);
 tabs.forEach((tab,i)=>tab.onclick=()=>{
   show(i===3?0:i);
