@@ -80,6 +80,32 @@ header{flex-wrap:wrap;gap:12px}
 .mock{position:absolute;top:50%;transform:translateY(-50%);right:8px;border-radius:8px;width:30px;height:30px;display:grid;place-items:center;background:#42335b;color:#dfcaff}
 .mock+.mock{right:46px;background:#293d59;color:#bbd9ff}
 @media(max-width:580px){.preview{width:100%;justify-content:space-between;gap:6px}.preview label{font-size:12px}.preview select{padding:5px}}
+
+/* Synthetic console layouts. Only the demo reserves a gutter for controls. */
+section{container-type:inline-size}
+.legacy{--width:152px;--height:24px}
+.console{--width:208px;--height:32px}
+.compact #fields{display:grid;gap:12px;align-items:center;justify-content:start}
+.compact #fields>label{margin:0;font-size:13px}
+.legacy #fields{grid-template-columns:max-content var(--width)}
+.compact .field{width:var(--width);height:var(--height);border-radius:4px}
+.compact .field>input{height:100%;font-size:12px;padding-block:0;padding-left:6px;vertical-align:top}
+.legacy:not(.manual) #fields:has(.above){row-gap:38px}
+.compact .field.side .launch{top:50%;right:-40px;width:30px;height:30px}
+.compact .field.side .logo{width:20px;height:20px}
+.compact .mock{width:18px;height:18px;right:3px;border-radius:4px}
+.compact .mock svg{width:15px;height:15px}
+.compact .mock+.mock{right:25px}
+.compact #menu{width:100cqw;left:var(--menu-x);right:auto}
+.compact #next{width:var(--width);display:block;padding:9px;font-size:14px;border-radius:5px}
+.legacy #next{margin-left:var(--indent,0)}
+.compact:is(.manual,.console) #fields{grid-template-columns:1fr;row-gap:10px}
+.compact:is(.manual,.console) #fields>label{margin-top:8px}
+@container (max-width:345px){
+  .legacy #fields{grid-template-columns:1fr}
+  .legacy #fields>label{margin-top:8px}
+}
+@media(max-width:580px){.preview label:first-child{width:100%}}
 </style>
 <svg style="position:absolute;width:0;height:0" aria-hidden="true">
 <defs>
@@ -94,6 +120,7 @@ header{flex-wrap:wrap;gap:12px}
 <div class="row"><svg class="brand"><use href="#orbit"/></svg><b>Orbit</b></div>
 <nav aria-label="Preview state"><button>Sign in</button><button>OTP</button><button>Locked</button><button>Reset</button></nav>
 <div class="preview">
+<label>Layout <select id="layout"><option value="">Orbit</option><option value="legacy">IPMI style · 152 × 24</option><option value="console">iLO style · 208 × 32</option></select></label>
 <label>Other icons <select id="others"><option>0</option><option>1</option><option>2</option></select></label>
 <label>RustPass <select id="placement"><option>Auto</option><option>Above field</option></select></label>
 </div>
@@ -155,15 +182,25 @@ for(let i=1;i<=95;i++){
   $("#stars").append(star);
 }
 // Probe the visible area, without checking extension names or reading field values.
+const section=$("section");
 function place(field){
+  const compact=section.classList.contains("compact");
+  if(compact){
+    const indent=field.offsetLeft;
+    field.style.setProperty("--menu-x",(-indent-1)+"px");
+    if(section.style.getPropertyValue("--indent")!==indent+"px")
+      section.style.setProperty("--indent",indent+"px");
+  }
   const box=field.getBoundingClientRect();
   const y=box.top+box.height/2;
-  if(y<0 || y>=innerHeight) return;
+  if(!compact && (y<0 || y>=innerHeight)) return;
   const launch=field.querySelector(".launch");
   const input=field.querySelector("input");
   let reserve=12, offset;
   // Keep enough text space. Ignore our button even while it is moving.
-  for(let right=8;right<=88;right+=40){
+  if(compact){
+    reserve=6+22*field.querySelectorAll(".mock").length;
+  } else for(let right=8;right<=88;right+=40){
     const x=box.right-right-17;
     const occupied=[-15,0,15].some(dx=>[-11,0,11].some(dy=>
       document.elementsFromPoint(x+dx,y+dy).some(el=>
@@ -173,10 +210,15 @@ function place(field){
     if(occupied) reserve=right+42;
     else if(offset===undefined && box.width-right-56>=200) offset=right;
   }
-  const above=$("#placement").selectedIndex===1 || offset===undefined;
+  const side=compact && !$("#placement").selectedIndex && box.right+40<=innerWidth-4 &&
+    ![10,24,38].some(dx=>[-13,0,13].some(dy=>
+      document.elementsFromPoint(box.right+dx,y+dy).some(el=>
+        !el.contains(field) && !launch.contains(el) && !menu.contains(el))));
+  field.classList.toggle("side",side);
+  const above=!side && ($("#placement").selectedIndex===1 || offset===undefined || box.height<40);
   field.classList.toggle("above",above);
-  field.style.setProperty("--offset",(above?8:offset)+"px");
-  field.style.setProperty("--reserve",Math.max(reserve,above?12:offset+42)+"px");
+  field.style.setProperty("--offset",(offset??8)+"px");
+  field.style.setProperty("--reserve",Math.max(reserve,compact?6:above?12:offset+42)+"px");
   field.classList.add("ready");
 }
 let frame;
@@ -205,7 +247,11 @@ function simulate(){
   }
 }
 $("#others").onchange=simulate;
-$("#placement").onchange=schedule;
+$("#placement").onchange=()=>{
+  section.classList.toggle("manual",!!$("#placement").selectedIndex);
+  schedule();
+};
+$("#layout").onchange=()=>show(otp?1:locked?2:0);
 addEventListener("resize",schedule);
 addEventListener("scroll",schedule,true);
 document.addEventListener("focusin",schedule);
@@ -243,10 +289,13 @@ function highlight(i){
   if(rows[i]) query.setAttribute("aria-activedescendant",rows[i].id);
   else query.removeAttribute("aria-activedescendant");
 }
+function username(a){
+  return $("#layout").value?(a===accounts[0]?"alex.ops":"alex.lab"):a.email;
+}
 function filter(){
   const term=query.value.trim().toLowerCase();
   matches=accounts.filter(a=>(!otp || !selected || selected===a) &&
-    (a.title+" "+a.email).toLowerCase().includes(term));
+    (a.title+" "+username(a)).toLowerCase().includes(term));
   $("#summary").textContent=matches.length?"orbit.example · "+matches.length+(matches.length===1?" match":" matches"):"No matching accounts on orbit.example";
   $("#results").replaceChildren();
   matches.forEach((a,i)=>{
@@ -258,7 +307,7 @@ function filter(){
     row.innerHTML='<b class="avatar"></b><span><b></b><small></small></span><b class="action"></b>';
     row.firstChild.textContent=a.title.split(" ").pop()[0];
     row.querySelector("span b").textContent=a.title;
-    row.querySelector("small").textContent=a.email;
+    row.querySelector("small").textContent=username(a);
     row.lastChild.textContent=otp?"Fill code":"Fill";
     row.onmouseenter=()=>highlight(i);
     row.onclick=()=>fill(a);
@@ -271,7 +320,7 @@ function fill(a){
   selected=a;
   if(otp) $("#code").value=a.code;
   else {
-    $("#email").value=a.email;
+    $("#email").value=username(a);
     $("#password").value="example-only";
   }
   closeMenu();
@@ -285,12 +334,16 @@ function show(mode, keep=false){
   otp=mode===1;
   locked=mode===2;
   tabs.forEach((tab,i)=>tab.setAttribute("aria-pressed",String(i===mode)));
-  $("h1").textContent=otp?"Verify your sign-in":"Sign in to Orbit";
+  const layout=$("#layout").value;
+  section.className=layout ? "compact "+layout : "";
+  section.classList.toggle("manual",!!$("#placement").selectedIndex);
+  $("h1").textContent=otp?"Verify your sign-in":layout?"Console login":"Sign in to Orbit";
+  $("section p").textContent=layout?"Simulated layout · Sample data only":"RustPass inline preview · Sample data only";
   $("#next").textContent=otp?"Verify sample code":"Continue";
   $("#notice").textContent="";
   $("#fields").replaceChildren();
-  for(const [id,label,hint] of otp?[["code","Verification code","6-digit code"]]:
-    [["email","Email","name@example.com"],["password","Password","Password"]]){
+  for(const [id,label,hint] of otp?[["code",layout?"OTP":"Verification code","6-digit code"]]:
+    [["email",layout?"Username":"Email",layout?"Username":"name@example.com"],["password","Password","Password"]]){
     const field=document.createElement("div");
     field.className="field";
     const caption=document.createElement("label");
