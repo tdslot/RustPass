@@ -18,7 +18,7 @@ button:hover,select:hover{border-color:var(--mint)}
 :focus-visible{outline:2px solid var(--mint);outline-offset:3px}
 .primary{background:var(--mint);color:#00201a;border-color:transparent}
 .primary:hover{background:#81ffe9}
-main{width:min(920px,92%);margin:10vh auto;display:grid;grid-template-columns:1fr 1fr;gap:7%;align-items:start}
+main{width:min(920px,92%);margin:clamp(20px,5vh,64px) auto;display:grid;grid-template-columns:1fr 1fr;gap:7%;align-items:start}
 small,p,footer,label{color:var(--muted);font-size:14px}
 h1,h2{margin:12px 0 6px;letter-spacing:-.035em}
 h2{font-size:23px}
@@ -36,6 +36,19 @@ nav button,nav select,footer button{font-size:14px}
 #actions button{flex:1}
 #actions{margin-bottom:12px}
 #state{font-size:13px;color:var(--mint)}
+#offer .field{margin-bottom:10px;padding:9px 12px}
+#folder{width:100%;display:flex;gap:10px;align-items:center;text-align:left;margin-bottom:4px}
+#folder svg{width:19px;height:19px;flex:none}
+#folder:disabled{cursor:default;color:inherit}
+#folder:not(:disabled)::after{content:"";margin-left:auto;width:7px;height:7px;border:solid var(--mint);border-width:0 2px 2px 0;transform:rotate(45deg);flex:none}
+#folder[aria-expanded=true]::after{transform:rotate(225deg)}
+#reason{display:block;font-size:13px;margin-bottom:16px}
+#picker{border:1px solid #38796e;background:var(--deep);border-radius:10px;padding:9px;margin:8px 0 16px}
+#search{font:inherit;width:100%;background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:6px;padding:8px}
+#choices{max-height:170px;overflow:auto;margin-top:7px}
+#choices button{width:100%;font-size:14px;text-align:left;background:none;border:0;padding:8px;overflow-wrap:anywhere}
+#choices button:is(:hover,:focus-visible,[aria-pressed=true]){background:#10463e;color:var(--mint);outline-offset:-2px}
+#choices small{display:block;padding:6px 8px;font-size:12px}
 @media(max-width:790px){main{grid-template-columns:1fr;margin:26px auto;gap:24px;max-width:440px}nav{gap:6px}button,select{padding:9px}header{gap:16px}}
 </style>
 <header>
@@ -43,6 +56,7 @@ nav button,nav select,footer button{font-size:14px}
 <nav>
 <select id="scenario" aria-label="Demo scenario">
 <option value="new">New login</option>
+<option value="another">Another account</option>
 <option value="changed">Changed password</option>
 <option value="same">Unchanged login</option>
 <option value="failed">Failed sign-in</option>
@@ -66,6 +80,16 @@ nav button,nav select,footer button{font-size:14px}
 <div id="offer">
 <small>Website</small><div class="field">https://orbit.example</div>
 <small>Account</small><div id="account" class="field"></div>
+<small id="location">Save in</small>
+<button class="field" id="folder" aria-labelledby="location path" aria-describedby="reason" aria-expanded="false" aria-controls="picker">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 6a2 2 0 0 1 2-2h6l3 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/></svg>
+<span id="path"></span>
+</button>
+<small id="reason"></small>
+<div id="picker" hidden>
+<input type="search" id="search" placeholder="Search groups or paths" aria-label="Search groups or paths" autocomplete="off">
+<div id="choices"></div>
+</div>
 <nav id="actions"><button id="cancel">Not now</button><button class="primary" id="accept">Save login</button></nav>
 <button class="link" id="never">Never for this site</button>
 </div>
@@ -84,7 +108,88 @@ const key = email => JSON.stringify([originName, email]);
 const entries = new Map();
 let locked, muted, pending;
 
+const groups = new Map([
+  ['root', 'Demo vault (root)'],
+  ['work', 'Work'],
+  ['apps', 'Work / Apps'],
+  ['infra', 'Work / Infrastructure'],
+  ['ipmi', 'Work / Infrastructure / IPMI'],
+  ['ilo', 'Work / Infrastructure / iLO'],
+  ['personal', 'Personal'],
+  ['personal-apps', 'Personal / Apps'],
+  ['finance', 'Personal / Finance']
+]);
+const folder = byId('folder');
+const search = byId('search');
+const choices = byId('choices');
+const picker = byId('picker');
+
+// Newest confirmed save for this exact site comes first. Updates do not
+// change the order. Root is available only as an explicit selection.
+function siteGroups() {
+  return [...new Set([...entries.values()].reverse()
+    .filter(entry => entry.origin === originName && entry.group !== 'root')
+    .map(entry => entry.group))];
+}
+
+function closePicker() {
+  picker.hidden = true;
+  folder.setAttribute('aria-expanded', 'false');
+  choices.replaceChildren();
+  search.value = '';
+}
+
+function renderChoices() {
+  choices.replaceChildren();
+  const terms = search.value.toLowerCase().split(/[\s/]+/).filter(Boolean);
+  const suggested = siteGroups();
+  const others = [...groups.keys()].filter(id => !suggested.includes(id));
+  for (const [heading, ids] of [['Used on this site', suggested], ['Other groups', others]]) {
+    const matches = ids.filter(id => terms.every(term => groups.get(id).toLowerCase().includes(term)));
+    if (!matches.length) continue;
+    const label = document.createElement('small');
+    label.textContent = heading;
+    choices.append(label);
+    for (const id of matches) {
+      const button = document.createElement('button');
+      button.textContent = groups.get(id);
+      button.setAttribute('aria-pressed', String(pending.group === id));
+      button.onclick = () => {
+        pending.group = id;
+        byId('path').textContent = groups.get(id);
+        byId('reason').textContent = 'Selected for this login';
+        closePicker();
+        folder.focus();
+      };
+      choices.append(button);
+    }
+  }
+  if (!choices.childElementCount) choices.textContent = 'No groups found. Try a shorter name.';
+  choices.scrollTop = 0;
+}
+
+folder.onclick = () => {
+  if (!picker.hidden) return closePicker();
+  if (!pending || pending.previous) return;
+  picker.hidden = false;
+  folder.setAttribute('aria-expanded', 'true');
+  renderChoices();
+  search.focus();
+};
+search.oninput = renderChoices;
+picker.onkeydown = event => {
+  const buttons = [...choices.querySelectorAll('button')];
+  const index = buttons.indexOf(event.target);
+  if (event.key === 'ArrowDown') buttons[index + 1]?.focus();
+  else if (event.key === 'ArrowUp') (buttons[index - 1] || search).focus();
+  else if (event.key === 'Enter' && event.target === search && buttons.length === 1) buttons[0].click();
+  else return;
+  event.preventDefault();
+};
+
 function status(title, detail) {
+  closePicker();
+  byId('path').textContent = byId('reason').textContent = byId('account').textContent = '';
   pending = null;
   byId('title').textContent = title;
   byId('detail').textContent = detail;
@@ -97,18 +202,24 @@ function status(title, detail) {
 
 function simulate() {
   const mode = scenario.value;
-  const email = mode === 'new' ? 'sam@example.com' : existing;
+  const email = mode === 'new' ? 'sam@example.com' : mode === 'another' ? 'jo@example.com' : existing;
   byId('email').textContent = email;
   if (mode === 'failed') return status('Sign-in failed', 'No changes were offered.');
   if (locked) return status('Vault locked', 'Unlock the demo vault and simulate sign-in again.');
   if (muted) return status('Suggestions off', 'You paused suggestions for orbit.example.');
   const previous = entries.get(key(email));
-  const revision = mode === 'changed' ? 2 : previous ?? 1;
-  if (previous === revision) return status('Already saved', 'The login matches. No prompt would appear.');
+  const revision = mode === 'changed' ? 2 : previous?.revision ?? 1;
+  if (previous?.revision === revision) return status('Already saved', 'The login matches. No prompt would appear.');
   const update = previous !== undefined;
   status(update ? 'Update password?' : 'Save this login?',
     update ? 'Only the password for this Orbit account will change.' : 'Add this Orbit account to your demo vault.');
-  pending = { email, revision, previous };
+  const group = previous?.group ?? siteGroups()[0];
+  pending = { email, revision, previous, group };
+  byId('location').textContent = update ? 'Saved in' : 'Save in';
+  folder.disabled = update;
+  byId('path').textContent = groups.get(group) ?? 'Choose a group';
+  byId('reason').textContent = update ? 'This login stays in its current group.'
+    : group ? 'Last used for orbit.example' : 'Choose where to save this login.';
   byId('account').textContent = email;
   byId('accept').textContent = update ? 'Update password' : 'Save login';
   byId('offer').hidden = false;
@@ -116,7 +227,7 @@ function simulate() {
 
 function reset() {
   entries.clear();
-  entries.set(key(existing), 1);
+  entries.set(key(existing), { origin: originName, revision: 1, group: 'apps' });
   locked = muted = false;
   scenario.value = 'new';
   simulate();
@@ -124,14 +235,19 @@ function reset() {
 
 byId('accept').onclick = () => {
   if (!pending || locked || muted) return;
-  const { email, revision, previous } = pending;
+  const { email, revision, previous, group } = pending;
+  if (!groups.has(group)) return folder.click();
   if (entries.get(key(email)) !== previous) return simulate();
-  entries.set(key(email), revision);
-  status(previous === undefined ? 'Login saved' : 'Password updated', email + ' · Demo vault only');
+  entries.set(key(email), { origin: originName, revision, group });
+  status(previous === undefined ? 'Login saved' : 'Password updated', email + ' · ' + groups.get(group));
 };
 byId('cancel').onclick = () => status('Skipped', 'Your demo vault is unchanged.');
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && pending) byId('cancel').click();
+  if (event.key !== 'Escape' || !pending) return;
+  if (picker.hidden) return byId('cancel').click();
+  event.preventDefault();
+  closePicker();
+  folder.focus();
 });
 byId('never').onclick = () => {
   muted = true;
