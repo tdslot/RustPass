@@ -61,13 +61,15 @@ el("review").onclick = event => {
   const login=el("save-user").value, password=el("save-password").value;
   if (!login.trim() || !password) return;
   view.postMessage({reviewLogin:"manual",login,password});
-  closeEditor();
+  settings(false);
 };
 el("save-demo").onclick = event => {
-  if (event.isTrusted && listing?.save?.demo) view.postMessage({reviewLogin:"demo"});
+  if (!event.isTrusted || !listing?.save?.demo) return;
+  view.postMessage({reviewLogin:"demo"});
+  settings(false);
 };
 el("mute-save").onclick = event => {
-  if (event.isTrusted && listing?.save) view.postMessage({savePreference:listing.save.muted?"resume":"mute"});
+  if (event.isTrusted && listing?.save?.muted) view.postMessage({savePreference:"resume"});
 };
 let offer, chosen;
 function validTitle(){
@@ -138,6 +140,7 @@ function clearSearch() {
   for(const id of ["offer-site","offer-user","folder-name","folder-reason","folder-rows"]) el(id).textContent="";
   closeEditor();
   el("save-tools").hidden = true;
+  el("settings-site").textContent = "";
   preview.reset();
   listing = undefined;
   el("query").value = "";
@@ -155,7 +158,7 @@ function renderMatches() {
   rows.sort((a,b)=>Number(here(b))-Number(here(a)));
   el("matches").textContent = rows.length
     ? (query ? "Vault results" : rows.some(e=>e.related) ? "This site and related logins" : "This site") + " · " + rows.length
-    : query ? "No results" : "No matches here. Search by title or host.";
+    : query ? "No results" : "No matching accounts for this site.";
   const container = el("results");
   container.textContent = "";
   for (const entry of rows.slice(0,50)) {
@@ -191,7 +194,8 @@ view.onMessage.addListener(message => {
       listing = message;
       el("save-tools").hidden = !message.save;
       el("save-demo").hidden = !message.save?.demo || message.save.muted;
-      el("mute-save").textContent = message.save?.muted ? "Resume suggestions for this site" : "Never suggest for this site";
+      el("settings-site").textContent = message.origin;
+      el("mute-save").hidden = !message.save?.muted;
       el("search").hidden = false;
       el("notice").hidden = true;
       el("site").textContent = listing.origin;
@@ -215,7 +219,7 @@ view.onMessage.addListener(message => {
   el("unlock").hidden = state !== "locked";
   el("unlock").disabled = false;
   el("pair").hidden = !["unpaired", "rejected", "switched"].includes(state);
-  el("retry").hidden = ["approving","connecting"].includes(state);
+  el("retry").hidden = !["offline","missing","host","desktop","timeout","handshake","invalid","storage"].includes(state);
 });
 view.onDisconnect.addListener(() => {
   clearSearch();
@@ -234,6 +238,15 @@ el("unlock").onclick = event => {
 el("pair").onclick = () => view.postMessage("pair");
 el("retry").onclick = () => view.postMessage("retry");
 
+function settings(open){
+  closeEditor();
+  el("settings").hidden=!open;
+  el("home").hidden=open;
+  el("settings-toggle").setAttribute("aria-expanded",String(open));
+  if(open) el("back").focus();
+  else if(listing) el("query").focus();
+  else el("settings-toggle").focus();
+}
 if(browser.storage){
   let request=0;
   async function checkIcons(reinstall=false){
@@ -252,15 +265,11 @@ if(browser.storage){
       if(run===request) label.textContent="Inline access unavailable. Refresh the page and check site permissions.";
     }
   }
-  function settings(open){
-    if(open) closeEditor();
-    el("settings").hidden=!open;
-    el("home").hidden=open;
-    el("settings-toggle").setAttribute("aria-expanded",String(open));
-    if(open){checkIcons();el("back").focus()}
-    else el("settings-toggle").focus();
-  }
-  el("settings-toggle").onclick=()=>settings(el("settings").hidden);
+  el("settings-toggle").onclick=()=>{
+    const open=el("settings").hidden;
+    settings(open);
+    if(open) checkIcons();
+  };
   el("back").onclick=()=>settings(false);
   el("check").onclick=()=>checkIcons(true);
   browser.storage.local.get("position").then(r=>{el("position").value=r.position||"auto"});

@@ -206,10 +206,10 @@ and demo page. Run `cargo test --locked --lib smart_save`,
 4. Choose **Save login**. Check that the original account remains unchanged.
    Repeat the identical sign-in and expect no prompt. Change just the test
    password and expect **Update password** with the same folder fixed.
-   Test **Not now** and **Never suggest for this site**. Resume from the toolbar.
+   Test **Not now** and **Never suggest for this site**. Resume under the site name in Settings.
 5. Save the vault if auto-save is off. Check for save errors, reopen the vault
    and verify the password history if enabled.
 
 Only the local Orbit fixture simulates successful sign-in. Other supported
-sites use manual entry from the toolbar. No general website monitoring.
+sites use Settings → Enter login manually. No general website monitoring.
 The standalone save.html preview still uses in-memory data.

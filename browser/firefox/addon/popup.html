@@ -15,20 +15,9 @@
   <p id="detail">Checking the local desktop connection.</p>
   <section id="search" hidden>
     <div id="site"></div>
-    <input id="query" type="search" placeholder="Search test vault" aria-label="Search test vault" autocomplete="off" spellcheck="false">
+    <input id="query" type="search" placeholder="Search accounts" aria-label="Search accounts" autocomplete="off" spellcheck="false">
     <div id="matches"></div>
     <div id="results"></div>
-    <div id="save-tools" hidden>
-      <button id="save-demo" hidden>Review test login</button>
-      <button id="new-login">+ Save or update login</button>
-      <div id="editor" hidden>
-        <label>Username<input id="save-user" autocomplete="off" spellcheck="false" maxlength="256"></label>
-        <label>Password<input id="save-password" type="password" autocomplete="off" maxlength="4096"></label>
-        <button id="cancel-save">Cancel</button>
-        <button id="review">Review login</button>
-      </div>
-      <button id="mute-save">Never suggest for this site</button>
-    </div>
   </section>
   <section id="offer" hidden>
     <h1 id="offer-title"></h1>
@@ -58,6 +47,18 @@
   <button id="back">← Back</button>
   <h1>Settings</h1>
   <div id="pairing-id" hidden></div>
+  <div id="save-tools" hidden>
+    <h2 id="settings-site"></h2>
+    <button id="save-demo" hidden>Review test login</button>
+    <button id="new-login">Enter login manually</button>
+    <div id="editor" hidden>
+      <label>Username<input id="save-user" autocomplete="off" spellcheck="false" maxlength="256"></label>
+      <label>Password<input id="save-password" type="password" autocomplete="off" maxlength="4096"></label>
+      <button id="cancel-save">Cancel</button>
+      <button id="review">Review login</button>
+    </div>
+    <button id="mute-save">Resume login suggestions</button>
+  </div>
   <h2>Inline autofill</h2>
   <label>Icon position <select id="position">
     <option value="auto">Auto</option><option value="inside">Inside</option>
@@ -69,7 +70,7 @@
   <button id="forget">Clear learned choices</button>
   <p>Applies to all test vaults in this Firefox profile.</p>
 </section>
-<footer><span>Firefox lab · Test vaults only</span><button id="retry">Reconnect</button></footer>
+<footer><span>Firefox lab · Test vaults only</span><button id="retry" hidden>Reconnect</button></footer>
 <script src="countdown.js"></script>
 <script src="popup.js"></script>
 </html>

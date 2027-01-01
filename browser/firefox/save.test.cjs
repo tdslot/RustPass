@@ -259,3 +259,39 @@ test("toolbar shows the recommended path and keeps password updates in their gro
     assert.equal(elements["offer-user"].textContent,"");
   }
 });
+
+test("connected toolbar keeps manual tools in settings and mute in the actual offer",()=>{
+  const html=fs.readFileSync(path.join(root,"popup.html"),"utf8");
+  const search=html.split('<section id="search"')[1].split("</section>")[0];
+  assert.doesNotMatch(search,/<button/);
+  assert.match(html.split('<section id="settings"')[1],/id="new-login"/);
+  assert.match(html.split('<section id="offer"')[1].split("</section>")[0],/id="mute-offer"/);
+  const elements={},sent=[];
+  let receive;
+  const node=()=>({hidden:true,focus(){},setAttribute(){},value:""});
+  const ctx={document:{body:{dataset:{}},getElementById:id=>elements[id]??=node()},
+    browser:{runtime:{connect:()=>({postMessage:msg=>sent.push(msg),onMessage:{addListener:fn=>receive=fn},
+      onDisconnect:{addListener(){}}})}},clearTimeout};
+  vm.runInNewContext(["countdown.js","popup.js"].map(f=>fs.readFileSync(path.join(root,f),"utf8")).join("\n"),ctx);
+  receive({state:"connected",shortId:"test"});
+  const entries={event:"entries",origin:"https://example.org",entries:[],save:{muted:false}};
+  receive(entries);
+  assert.equal(elements.retry.hidden,true);
+  assert.equal(elements["mute-save"].hidden,true);
+  assert.equal(elements["settings-site"].textContent,entries.origin);
+  receive({...entries,save:{muted:true}});
+  assert.equal(elements["mute-save"].hidden,false);
+  elements["mute-save"].onclick({isTrusted:true});
+  assert.equal(sent[0].savePreference,"resume");
+  elements.settings.hidden=false;
+  elements["new-login"].onclick();
+  elements["save-user"].value="demo";
+  elements["save-password"].value="sample";
+  elements.review.onclick({isTrusted:true});
+  assert.equal(sent[1].reviewLogin,"manual");
+  assert.equal(elements.settings.hidden,true);
+  assert.equal(elements["save-password"].value,"");
+  receive("offline");
+  assert.equal(elements.retry.hidden,false);
+  assert.equal(elements["settings-site"].textContent,"");
+});
