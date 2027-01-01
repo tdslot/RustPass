@@ -1,7 +1,7 @@
 "use strict";
 
 // Isolated top frame only. Bind the exact controls before asking for credentials.
-function rustPassForm(origin, token, credentials, picker, learned) {
+function rustPassForm(origin, token, credentials, picker, learned, timing) {
   if (window !== top || location.origin !== origin || document.visibilityState !== "visible") return false;
   const marker = "__rustPassDocument";
   function visible(field) {
@@ -104,11 +104,14 @@ function rustPassForm(origin, token, credentials, picker, learned) {
     [current.kind==="username" ? credentials.login : credentials[current.kind]];
   if (values.some((value,i)=>typeof value!=="string" || !value ||
       (current.fields[i].value && current.fields[i].value!==value))) return false;
+  if (current.kind==="otp" && timing && timing.expires<=Date.now()) return false;
   current.fields.forEach((f,i)=>{f.value=values[i];});
   for (const field of current.fields) {
     field.dispatchEvent(new Event("input",{bubbles:true}));
     field.dispatchEvent(new Event("change",{bubbles:true}));
   }
+  if (current.kind==="otp" && timing && current.fields[0].value===values[0])
+    globalThis.__rpOtpTimer?.(current.fields[0],timing);
   return true;
 }
 if (typeof module !== "undefined") module.exports = rustPassForm;

@@ -2,7 +2,7 @@
 use crate::model::{Database, Entry};
 use crate::proxy::{database_hash, entry_origin_decision, normalize_origin, search_allowed};
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 pub(super) const PREFIX: &str = "keepassxc://by-uuid/";
@@ -243,7 +243,12 @@ impl Review {
             if config.is_hotp() {
                 return None;
             }
-            row["otp"] = json!(config.generate_now().ok()?.0);
+            // Use the same clock sample for generation and expiry, even at rollover.
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+            let (code, remaining) = config.generate_at(now).ok()?;
+            row["otp"] = json!(code);
+            row["otpPeriod"] = json!(config.period);
+            row["otpExpiresAt"] = json!(now.checked_add(remaining)?);
         }
         Some(json!({"success":"true","hash":self.scope.hash,"entries":[row]}))
     }
@@ -284,7 +289,7 @@ mod tests {
         entry.url = "https://example.org/login?session=ignored".into();
         entry.username = "tester".into();
         entry.password = "synthetic".into();
-        entry.otp = Some("otpauth://totp/Lab?secret=JBSWY3DPEHPK3PXP".into());
+        entry.otp = Some("otpauth://totp/Lab?secret=JBSWY3DPEHPK3PXP&period=45".into());
         let id = entry.uuid;
         let primary = entry.url.clone();
         let target = "https://auth.example.org";
@@ -301,7 +306,9 @@ mod tests {
         assert!(!review.has_url);
         let result = review.approve(&db).unwrap();
         let otp = &result["entries"][0];
-        assert_eq!(otp.as_object().unwrap().len(), 2);
+        assert_eq!(otp.as_object().unwrap().len(), 4);
+        assert_eq!(otp["otpPeriod"], 45);
+        assert_eq!(otp["otpExpiresAt"].as_u64().unwrap() % 45, 0);
         assert_eq!(otp["otp"].as_str().unwrap().len(), 6);
         assert!(db.root.entries[0].additional_urls().next().is_none());
         review.add_site(&mut db).unwrap();

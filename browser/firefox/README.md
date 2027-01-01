@@ -152,3 +152,12 @@ and checks how many icons are visible. To test positioning, place a full
 viewport layer behind the form, then place a small button over the right
 edge of the email input. The email icon should move left and the password
 icon should stay at the right edge. Neither should disappear.
+
+### OTP ring (0.6.5)
+
+Rebuild the desktop app and reload the extension. An approved TOTP response
+includes the period in seconds and an absolute Unix expiry in seconds. Older
+desktop versions still fill the code without a countdown. The indicator only
+tracks the code that was filled. It turns amber in the last five seconds,
+stops at expiry, and clears on edit or reset. It never requests a new code.
+In Auto, short populated fields keep their icon inside when space permits.

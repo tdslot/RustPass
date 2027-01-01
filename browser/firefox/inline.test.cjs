@@ -96,15 +96,26 @@ test("an element behind a field does not displace its badge, a foreground contro
   const badge={style:{}};
   const layer={contains:()=>false};
   let control=false;
-  const env=vm.createContext({host:{},innerWidth:800,innerHeight:600,mode:"auto",
+  const env=vm.createContext({measure:{measureText:s=>({width:s.length*9})},
+    getComputedStyle:()=>({fontSize:"16px",paddingLeft:"12px"}),
+    host:{},innerWidth:800,innerHeight:600,mode:"auto",
     document:{elementsFromPoint:x=>control && x>360?[layer,field]:[field,layer]}});
   vm.runInContext(src.slice(src.indexOf("function position("),src.indexOf("function refresh(")),env);
   env.position(field,badge);
   assert.equal(badge.hidden,false);
   assert.equal(badge.style.left,"364px");
+  for(const [type,value] of [["email","test@example.com"],["password","example"],["text","012345"]]){
+    Object.assign(field,{type,value});
+    env.position(field,badge);
+    assert.equal(badge.style.left,"364px");
+  }
   control=true;
   env.position(field,badge);
   assert.equal(badge.style.left,"326px");
+  control=false;
+  field.value="x".repeat(40);
+  env.position(field,badge);
+  assert.equal(badge.style.left,"406px");
 });
 
 function consolePair(picker){
@@ -156,4 +167,31 @@ test("console pair rejects ambiguous or changed controls before writing either v
     assert.equal(h.fill(),false);
     assert.equal(h.user.value+h.pass.value,"");
   }
+});
+
+test("OTP ring follows the supplied period, expires once and clears on edit",()=>{
+  const src=load("inline");
+  const input={value:"012345",isConnected:true};
+  const props={};
+  const button={style:{setProperty(k,v){props[k]=v}},classList:{add(){},remove(){}},setAttribute(){}};
+  let now=100000, next;
+  const events={};
+  const env=vm.createContext({mode:"auto",allowed:()=>true,Date:{now:()=>now},
+    badges:new Map([[input,button]]),schedule(){},addEventListener(k,fn){events[k]=fn},
+    setTimeout(fn){next=fn},clearTimeout(){}});
+  vm.runInContext(src.slice(src.indexOf("const timers="),src.indexOf("let measure;")),env);
+  env.__rpOtpTimer(input,{period:60000,expires:130000});
+  assert.equal(props["--left"],"50%");
+  now=127000;
+  next();
+  assert.equal(props["--ink"],"#ffbb60");
+  now=131000;
+  const last=next;
+  next=null;
+  last();
+  assert.equal(props["--left"],"0%");
+  assert.equal(next,null);
+  assert.equal(button.title,"RustPass · Code expired");
+  events.input({target:input});
+  assert.equal(button.title,"RustPass");
 });

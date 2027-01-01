@@ -119,9 +119,15 @@ async function fillSelection(view,uuid) {
     if (field==="otp") credentials.otp=entry.otp;
     if (Object.values(credentials).some(value=>typeof value!=="string" || !value))
       return notify(view,"expired");
+    let timing=null;
+    if (field==="otp" && Number.isSafeInteger(entry.otpPeriod) && entry.otpPeriod>0 &&
+        Number.isSafeInteger(entry.otpExpiresAt) && Number.isSafeInteger(entry.otpExpiresAt*1000)) {
+      timing={expires:entry.otpExpiresAt*1000,period:entry.otpPeriod*1000};
+      if (timing.expires<=Date.now()) return notify(view,"expired");
+    }
     const target = documentId ? {tabId:tab.id,documentIds:[documentId]} : {tabId:tab.id,frameIds:[0]};
     const [frame]=await browser.scripting.executeScript({target,func:rustPassForm,
-      args:[origin,token,credentials]});
+      args:[origin,token,credentials,null,null,timing]});
     if (frame?.result===true && session.hints) await rememberFill(session,item).catch(()=>{});
     notify(view,frame?.result===true?"filled":"noform");
   } catch {

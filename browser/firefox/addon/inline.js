@@ -14,6 +14,8 @@
     button:focus-visible,input:focus{outline:2px solid #19f2ce;outline-offset:-2px}
     .badge,.menu{pointer-events:auto;position:fixed;box-shadow:0 3px 16px #00181355}
     .badge{width:30px;height:30px;padding:5px;display:grid;place-items:center}
+    .badge.timed{border-radius:50%;background:conic-gradient(var(--ink) var(--left),#275349 0)}
+    .badge.timed svg{background:#06352e;border-radius:50%;width:25px;height:25px;padding:4px;position:absolute;inset:2.5px}
     .menu{z-index:1}
     .menu{width:min(390px,calc(100vw - 20px));background:#011b18;border:1px solid #387266;
       border-radius:14px;overflow:auto;overscroll-behavior:contain;box-shadow:0 14px 40px #0006}
@@ -80,6 +82,50 @@
     panel.style.left=Math.max(10,Math.min(r.left,innerWidth-panel.offsetWidth-10))+"px";
     panel.style.top=(up?r.top-7-panel.offsetHeight:r.bottom+7)+"px";
   }
+  // Only timing metadata is kept. Editing, clearing or replacing an input
+  // ends its countdown. Never start a new cycle for an expired code.
+  const timers=new Map();
+  function stopTimer(f){
+    const timer=timers.get(f);
+    if(!timer) return;
+    clearTimeout(timer.id);
+    timers.delete(f);
+    const button=badges.get(f);
+    if(button){
+      button.classList.remove("timed");
+      button.title="RustPass";
+      button.setAttribute("aria-label","Choose a RustPass login");
+    }
+    schedule();
+  }
+  globalThis.__rpOtpTimer=(f,{expires,period})=>{
+    stopTimer(f);
+    if(!f.value || mode==="hidden" || !(period>0)) return;
+    const timer={};
+    timers.set(f,timer);
+    function tick(){
+      if(!f.isConnected || !f.value || !allowed(f) || mode==="hidden") return stopTimer(f);
+      const left=Math.max(0,expires-Date.now());
+      const button=badges.get(f);
+      if(button){
+        button.classList.add("timed");
+        button.style.setProperty("--left",Math.min(100,left/period*100)+"%");
+        button.style.setProperty("--ink",left<=5000?"#ffbb60":"#19f2ce");
+        button.title=left ? "RustPass · Code expires in "+Math.ceil(left/1000)+" s" : "RustPass · Code expired";
+        button.setAttribute("aria-label",button.title);
+      }
+      if(left || !button) timer.id=setTimeout(tick,Math.min(left||500,250));
+    }
+    schedule();
+    tick();
+  };
+  addEventListener("input",e=>stopTimer(e.target),true);
+  addEventListener("reset",e=>setTimeout(()=>{
+    for(const f of timers.keys()) if(f.form===e.target && !f.value) stopTimer(f);
+    schedule();
+  },0),true);
+  addEventListener("pagehide",()=>{for(const f of timers.keys()) stopTimer(f)});
+  let measure;
   function position(f,button){
     const r=f.getBoundingClientRect();
     const y=Math.round(r.top+(r.height-30)/2);
@@ -91,10 +137,27 @@
         return hit===f || hit?.contains(f) || hit===document.body || hit===document.documentElement;
       }));
     let point;
-    if(mode!=="outside" && r.height>=36 && !f.value && f.placeholder.length*9+60<r.width){
+    if(mode!=="outside" && r.height>=36){
+      // Measure rendered text locally. Never draw or measure a password.
+      const style=getComputedStyle(f);
+      const px=value=>parseFloat(value)||0;
+      const left=r.left+px(style.paddingLeft)+px(style.borderLeftWidth);
+      const right=r.right-px(style.paddingRight)-px(style.borderRightWidth);
+      const masked=f.type==="password" && f.value.length>0;
+      const text=masked?"":f.value||f.placeholder;
+      const length=masked?f.value.length:text.length;
+      measure??=document.createElement("canvas").getContext("2d");
+      measure.font=style.font || style.fontSize+" "+style.fontFamily;
+      const width=(masked ? length*Math.max(measure.measureText("•").width,px(style.fontSize)*0.7)
+        : measure.measureText(text).width)+length*Math.max(0,px(style.letterSpacing))+Math.abs(px(style.textIndent));
+      const rtl=style.direction==="rtl";
+      const align=style.textAlign;
+      const end=align==="right" || align===(rtl?"start":"end");
+      const start=align==="center"?(left+right-width)/2:end?right-width:left;
       for(const gap of [6,44,82]){
         const x=Math.round(r.right-gap-30);
-        if(x-r.left>=Math.max(145, f.placeholder.length*9+18) && free(x,y)){point=[x,y];break;}
+        if(x-r.left<72) break;
+        if((!length || x>=start+width+8 || x+38<=start) && free(x,y)){point=[x,y];break;}
       }
     }
     if(!point && mode!=="inside")
@@ -112,10 +175,10 @@
     const all=[...document.querySelectorAll("input")].filter(allowed);
     const passwordForms=new Set(all.filter(f=>f.type==="password").map(f=>f.form));
     const candidates=all.filter(f=> mode!=="hidden" &&
-      (f.type==="password" || /username|one-time-code/.test(autocomplete(f)) ||
+      (timers.has(f) || f.type==="password" || /username|one-time-code/.test(autocomplete(f)) ||
        (["text","email","tel"].includes(f.type) && passwordForms.has(f.form))));
     for(const [f,button] of badges) if(!candidates.includes(f)){
-      button.remove(); badges.delete(f); observer.unobserve(f);
+      stopTimer(f);button.remove(); badges.delete(f); observer.unobserve(f);
     }
     if((candidates.length || port) && !host.isConnected) document.documentElement.append(host);
     for(const f of candidates){
