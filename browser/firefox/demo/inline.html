@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Orbit · RustPass inline preview</title>
+<style>
+*{box-sizing:border-box}
+:root{--mint:#19f2ce;--line:#23534b;--muted:#afcec7;--panel:#062823;--deep:#011b18;color-scheme:dark}
+body{margin:0;font:15px system-ui,-apple-system,"DejaVu Sans",sans-serif;background:var(--deep);color:#edfff9}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0}
+button:focus-visible,input:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+header,nav,.row,.option,footer,.tools{display:flex;align-items:center;gap:10px}
+header{min-height:76px;justify-content:space-between;padding:12px 5%;border-bottom:1px solid var(--line)}
+.row{font-size:20px;letter-spacing:-.6px}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.brand{width:32px;height:32px;color:var(--mint)}
+nav{gap:4px;padding:4px;border:1px solid var(--line);border-radius:12px}
+nav button{font-size:13px;font-weight:600;padding:8px 14px;color:var(--muted);border-radius:8px}
+nav button:is(:hover,[aria-pressed=true]){background:#0b473c;color:var(--mint)}
+main{display:grid;grid-template-columns:1fr minmax(350px,410px);gap:7%;margin:auto;width:min(90%,1060px);min-height:max(720px,calc(100vh - 76px));align-items:center;padding-bottom:65px}
+.art{width:100%;height:auto;stroke:none;overflow:visible}
+section{position:relative;min-height:440px}
+section:has(.field:nth-of-type(2).active)::after{content:"";position:absolute;top:100%;height:250px}
+small,p,footer{color:var(--muted)}
+small{font-size:13px;display:block;margin-top:3px}
+h1{font-size:34px;letter-spacing:-1.2px;margin:0}
+p{margin:10px 0 28px;line-height:1.5}
+label{display:block;font-weight:600;margin:20px 0 9px;font-size:14px}
+.field,.tools{position:relative;background:#06231f;border:1px solid #396960;border-radius:11px}
+.field.active{border-color:var(--mint);box-shadow:0 0 0 3px #19f2ce22}
+input{background:none;border:0;width:100%;padding:15px 54px 15px 14px;min-width:0;border-radius:inherit}
+input::placeholder{color:#94b9b0}
+.launch{position:absolute;right:8px;top:50%;transform:translateY(-50%);display:grid;place-items:center;border-radius:8px;width:34px;height:34px;background:#0b493e}
+.launch:hover{background:#106656}
+.logo{stroke:none;fill:var(--mint);height:23px;width:23px}
+.primary{background:var(--mint);color:var(--deep);padding:14px;border-radius:10px;font-weight:700;width:100%;margin-top:24px}
+.primary:hover{background:#76ffe5}
+#menu{position:absolute;z-index:2;left:0;right:0;top:calc(100% + 9px);border:1px solid #39766a;background:var(--panel);border-radius:15px;box-shadow:0 20px 48px #0008;overflow:hidden}
+#menu .row{padding:14px 16px;font-size:17px;gap:7px}
+.status{margin-left:auto;letter-spacing:0;font-size:12px;color:var(--muted)}
+.status:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--mint);margin-right:6px}
+.lock .status:before{background:#ffc667}
+#content{background:var(--deep);padding:12px;border-block:1px solid var(--line)}
+.tools{padding:0 11px;color:var(--muted);gap:8px;font-size:14px}
+.tools input{padding:10px 0;color:white;outline:none}
+.tools:focus-within{border-color:var(--mint)}
+#summary{margin:13px 5px 8px;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.option{width:100%;text-align:left;border-radius:9px;padding:10px;gap:12px;font-size:14px}
+.option[aria-selected=true],.option:hover{background:#0a4035}
+.option span{overflow-wrap:anywhere}
+.avatar{display:grid;place-items:center;border-radius:10px;width:36px;height:36px;background:#145a4b;color:#75ffdc}
+.option:nth-child(2) .avatar{background:#353653;color:#d2cafa}
+.action{margin-left:auto;color:var(--mint);font-size:13px}
+footer{font-size:12px;padding:12px 16px;justify-content:space-between}
+kbd{font:inherit;border:1px solid #37635c;padding:1px 4px;border-radius:4px}
+#unlock{text-align:center;padding:14px}
+#unlock svg{color:var(--mint);width:30px;height:30px;margin:0 auto 12px;display:block}
+#unlock .primary{margin-top:18px;padding:11px}
+#notice{display:block;margin-top:18px;color:var(--mint)}
+[hidden]{display:none!important}
+@media(max-width:800px){
+.art{display:none}main{display:block;max-width:410px;padding:46px 0 240px}
+header{flex-wrap:wrap;gap:12px}nav button{padding:8px 10px}h1{font-size:28px}}
+</style>
+<svg style="position:absolute;width:0;height:0" aria-hidden="true">
+<defs>
+<symbol id="rp" viewBox="0 0 1024 1024">
+<path  id="keyhole" fill="#5bf3d4" fill-rule="evenodd" transform="translate(172 175.4) scale(.68)"
+    d="M230.75837680826493 540.8112898679733 A330 330 0 1 1 769.241623191735 540.8112898679733 L880 970 H120 Z M417.51971682701526 489.2560392085208 A145 145 0 1 1 582.4802831729847 489.2560392085208 L615 800 H385 Z"/>
+</symbol>
+<symbol id="orbit" viewBox="0 0 32 32"><circle cx="16" cy="16" r="11"/><ellipse cx="16" cy="16" rx="17" ry="5" transform="rotate(-36 16 16)"/></symbol>
+<symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/></symbol>
+</defs></svg>
+<header>
+<div class="row"><svg class="brand"><use href="#orbit"/></svg><b>Orbit</b></div>
+<nav aria-label="Preview state"><button>Sign in</button><button>OTP</button><button>Locked</button><button>Reset</button></nav>
+</header>
+<main>
+<svg class="art" viewBox="-260 -260 520 520" aria-hidden="true">
+<defs>
+<radialGradient id="glow"><stop stop-color="#00c69b" stop-opacity=".3"/><stop offset="1" stop-color="#007967" stop-opacity="0"/></radialGradient>
+<radialGradient id="planet" cx=".78" cy=".86" r=".88"><stop stop-color="#001411"/><stop offset=".6" stop-color="#00332d"/><stop offset=".87" stop-color="#018f79"/><stop offset="1" stop-color="#78ffdb"/></radialGradient>
+<radialGradient id="moon" cx=".25" cy=".2" r=".8"><stop stop-color="#fff4cf"/><stop offset="1" stop-color="#ad653e"/></radialGradient>
+</defs>
+<circle r="300" fill="url(#glow)"/>
+<g id="stars" fill="#c3ffe9"/>
+<g transform="rotate(-32)" fill="none" stroke="#56d5b5" stroke-width=".8">
+<circle r="214" opacity=".2" stroke-dasharray="2 6"/>
+<ellipse rx="247" ry="103" opacity=".45"/><ellipse rx="204" ry="67" opacity=".8"/>
+<circle r="118" fill="url(#planet)" stroke="#7effdc" stroke-opacity=".55"/>
+<path d="M-247 0a247 103 0 0 0 494 0" opacity=".55"/>
+<path d="M-204 0a204 67 0 0 0 408 0" stroke="#adffe9" stroke-width="2"/>
+<circle cx="204" r="19" stroke="none" fill="url(#moon)"/>
+<circle cx="-154" cy="80.5" r="8" fill="url(#planet)"/>
+</g></svg>
+<section>
+<h1>Sign in to Orbit</h1>
+<p>RustPass inline preview · Sample data only</p>
+<div id="fields"></div>
+<button class="primary" id="next">Continue</button>
+<output id="notice"></output>
+</section>
+</main>
+<div id="menu" hidden>
+<div class="row"><svg class="logo"><use href="#rp"/></svg><b>RustPass</b><span class="status"></span></div>
+<div id="content">
+<div id="picker">
+<div class="tools"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+<input id="query" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="results" aria-label="Search accounts" placeholder="Search accounts"></div>
+<div id="summary" aria-live="polite"></div><div id="results" role="listbox" aria-label="Matching accounts"></div>
+</div>
+<div id="unlock" hidden><svg><use href="#lock"/></svg><b>Vault locked</b><small>Unlock in the desktop app to see accounts.</small>
+<button class="primary">Unlock in RustPass</button><small>Simulated unlock</small></div>
+</div>
+<footer><span><kbd>↑</kbd> <kbd>↓</kbd> Navigate</span><span><kbd>Enter</kbd> Fill</span><span><kbd>Esc</kbd> Close</span></footer>
+</div>
+<script>
+"use strict";
+const $ = selector => document.querySelector(selector);
+const menu = $("#menu"), query = $("#query"), tabs = [...document.querySelectorAll("nav button")];
+const accounts = [
+  {title:"Orbit · Work", email:"alex@work.example", code:"142860"},
+  {title:"Orbit · Personal", email:"alex@example.com", code:"726419"}
+];
+let index, matches, anchor, otp, locked, selected;
+for(let i=1;i<=95;i++){
+  const star=document.createElementNS("http://www.w3.org/2000/svg","circle");
+  star.setAttribute("cx",Math.sin(i*81)*245);
+  star.setAttribute("cy",Math.sin(i*17)*220);
+  star.setAttribute("r",i%7 ? .7 : 1.65);
+  star.setAttribute("opacity",.2+i%6/8);
+  $("#stars").append(star);
+}
+function closeMenu(restore=false){
+  menu.hidden=true;
+  anchor?.classList.remove("active");
+  if(restore) anchor.querySelector("button").focus();
+}
+function openMenu(field){
+  closeMenu();
+  anchor=field;
+  field.classList.add("active");
+  field.append(menu);
+  menu.hidden=false;
+  menu.classList.toggle("lock",locked);
+  $(".status").textContent=locked?"Locked":"Connected";
+  $("#picker").hidden=$("footer").hidden=locked;
+  $("#unlock").hidden=!locked;
+  query.value="";
+  $("#results").replaceChildren();
+  if(!locked) filter();
+  (locked?$("#unlock button"):query).focus({preventScroll:true});
+  if(menu.getBoundingClientRect().bottom>innerHeight) menu.scrollIntoView({block:"nearest"});
+}
+function highlight(i){
+  index=i;
+  const rows=[...$("#results").children];
+  rows.forEach((row,j)=>row.setAttribute("aria-selected",String(j===index)));
+  if(rows[i]) query.setAttribute("aria-activedescendant",rows[i].id);
+  else query.removeAttribute("aria-activedescendant");
+}
+function filter(){
+  const term=query.value.trim().toLowerCase();
+  matches=accounts.filter(a=>(!otp || !selected || selected===a) &&
+    (a.title+" "+a.email).toLowerCase().includes(term));
+  $("#summary").textContent=matches.length?"orbit.example · "+matches.length+(matches.length===1?" match":" matches"):"No matching accounts on orbit.example";
+  $("#results").replaceChildren();
+  matches.forEach((a,i)=>{
+    const row=document.createElement("button");
+    row.className="option";
+    row.id="account-"+i;
+    row.tabIndex=-1;
+    row.setAttribute("role","option");
+    row.innerHTML='<b class="avatar"></b><span><b></b><small></small></span><b class="action"></b>';
+    row.firstChild.textContent=a.title.split(" ").pop()[0];
+    row.querySelector("span b").textContent=a.title;
+    row.querySelector("small").textContent=a.email;
+    row.lastChild.textContent=otp?"Fill code":"Fill";
+    row.onmouseenter=()=>highlight(i);
+    row.onclick=()=>fill(a);
+    $("#results").append(row);
+  });
+  highlight(0);
+}
+function fill(a){
+  if(!a || locked) return;
+  selected=a;
+  if(otp) $("#code").value=a.code;
+  else {
+    $("#email").value=a.email;
+    $("#password").value="example-only";
+  }
+  closeMenu();
+  $("#notice").textContent=otp?"Sample code filled.":"Login filled. Continue to try the OTP step.";
+  $("#next").focus({preventScroll:true});
+}
+function show(mode, keep=false){
+  closeMenu();
+  document.body.append(menu);
+  if(!keep) selected=null;
+  otp=mode===1;
+  locked=mode===2;
+  tabs.forEach((tab,i)=>tab.setAttribute("aria-pressed",String(i===mode)));
+  $("h1").textContent=otp?"Verify your sign-in":"Sign in to Orbit";
+  $("#next").textContent=otp?"Verify sample code":"Continue";
+  $("#notice").textContent="";
+  $("#fields").replaceChildren();
+  for(const [id,label,hint] of otp?[["code","Verification code","6-digit code"]]:
+    [["email","Email","name@example.com"],["password","Password","Password"]]){
+    const field=document.createElement("div");
+    field.className="field";
+    const caption=document.createElement("label");
+    caption.htmlFor=id;
+    caption.textContent=label;
+    field.innerHTML='<input readonly autocomplete="off"><button class="launch"><svg class="logo"><use href="#rp"/></svg></button>';
+    const input=field.firstChild, launch=field.lastChild;
+    input.id=id;
+    input.placeholder=hint;
+    if(id==="password") input.type="password";
+    launch.setAttribute("aria-label","RustPass for "+label);
+    input.onclick=()=>openMenu(field);
+    launch.onclick=()=>anchor===field && !menu.hidden?closeMenu(true):openMenu(field);
+    $("#fields").append(caption,field);
+  }
+  openMenu($(".field"));
+}
+query.oninput=filter;
+query.onkeydown=e=>{
+  if(e.key==="Enter"){ e.preventDefault(); fill(matches[index]); }
+  if(e.key.startsWith("Arrow") && matches.length && ["ArrowUp","ArrowDown"].includes(e.key)){
+    e.preventDefault();
+    highlight((index+matches.length+(e.key==="ArrowUp"?-1:1))%matches.length);
+  }
+};
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape" && !menu.hidden) closeMenu(true);
+});
+document.addEventListener("pointerdown",e=>{if(!anchor.contains(e.target)) closeMenu()});
+document.addEventListener("focusin",e=>{if(!anchor.contains(e.target)) closeMenu()});
+$("#unlock button").onclick=()=>show(0);
+tabs.forEach((tab,i)=>tab.onclick=()=>{
+  show(i===3?0:i);
+  if(i===3) closeMenu(true);
+});
+$("#next").onclick=()=>{
+  if(!selected || (otp && !$("#code").value)) return openMenu($(".field"));
+  if(!otp) return show(1,true);
+  $("#notice").textContent="Demo complete. No data was sent.";
+};
+show(0);
+</script>
+</html>
