@@ -238,3 +238,36 @@ test("only OTP selections request a period and never preview a code",async()=>{
     assert.equal(row.otp,undefined);
   }
 });
+
+test("a recent selection outranks history only for the next step in this tab",()=>{
+  const {env}=harness();
+  let now=0;
+  env.Date={now:()=>now};
+  const first=(field,tabId=1,site=origin,identity=pair)=>{
+    const rows=[a,b];
+    env.prioritizeStep(tabId,site,identity,field,rows);
+    return rows[0];
+  };
+  const start=()=>env.noteStep(1,origin,pair,"username",b);
+  start();
+  assert.equal(first("username"),a);
+  assert.equal(first("password",2),a);
+  assert.equal(first("password"),b);
+  env.noteStep(1,origin,pair,"password",b);
+  assert.equal(first("otp"),b);
+  env.noteStep(1,origin,pair,"otp",b);
+  assert.equal(first("otp"),a);
+  start();
+  assert.equal(first("password",1,origin+":9443"),a);
+  assert.equal(first("password"),a);
+  start();
+  assert.equal(first("otp",1,origin,{...pair,id:"different"}),a);
+  start();
+  assert.equal(first("otp",1,origin,{...pair,hash:"different"}),a);
+  start();
+  env.pruneFlows("locked");
+  assert.equal(first("password"),a);
+  start();
+  now=120001;
+  assert.equal(first("password"),a);
+});

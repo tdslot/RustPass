@@ -2,6 +2,31 @@
 
 // Only a live picker may start a selection. An approval can outlive popup focus.
 const selections = new Map();
+// A recent successful fill can reorder existing matches only. Never keep
+// credentials here or use this hint to authorize or initiate a fill.
+const flows=new Map();
+function pruneFlows(status){
+  for(const [id,flow] of flows){
+    if(status!=="connected" || flow.until<=Date.now()) flows.delete(id);
+  }
+}
+browser.tabs.onRemoved?.addListener(id=>flows.delete(id));
+function noteStep(tabId,origin,pair,field,item){
+  flows.delete(tabId);
+  if(item.url!==origin || field==="otp") return;
+  flows.set(tabId,{origin,hash:pair.hash,id:pair.id,uuid:item.uuid,field,until:Date.now()+120000});
+}
+function prioritizeStep(tabId,origin,pair,field,entries){
+  const flow=flows.get(tabId);
+  if(!flow) return;
+  if(flow.until<=Date.now() || flow.origin!==origin || flow.hash!==pair.hash || flow.id!==pair.id){
+    flows.delete(tabId);
+    return;
+  }
+  if(field!=="otp" && !(field==="password" && flow.field==="username")) return;
+  const i=entries.findIndex(e=>e.url===origin && e.uuid===flow.uuid);
+  if(i>0) entries.unshift(...entries.splice(i,1));
+}
 const siteAllowed = url => !url.username && !url.password &&
   (url.protocol === "https:" || (url.protocol === "http:" &&
    ["127.0.0.1","localhost","[::1]"].includes(url.hostname)));
@@ -78,6 +103,8 @@ async function listFor(view,c,pair) {
     }
   }
   if (hints) await rankMatches(entries,hints).catch(()=>{});
+  if (!inline) entries.sort((a,b)=>a.title.localeCompare(b.title));
+  prioritizeStep(tab.id,origin,pair,field,entries);
   if (connection!==c || !views.has(view)) return;
   selections.set(view,{tab,token,documentId,origin,entries,field,hints,manual,inline});
   notify(view,"entries",{origin,entries,field});
@@ -133,7 +160,10 @@ async function fillSelection(view,uuid) {
     const target = documentId ? {tabId:tab.id,documentIds:[documentId]} : {tabId:tab.id,frameIds:[0]};
     const [frame]=await browser.scripting.executeScript({target,func:rustPassForm,
       args:[origin,token,credentials,null,null,timing]});
-    if (frame?.result===true && session.hints) await rememberFill(session,item).catch(()=>{});
+    if (frame?.result===true && connection===c && pairing===pair && state==="connected") {
+      noteStep(tab.id,origin,pair,field,item);
+      if (session.hints) await rememberFill(session,item).catch(()=>{});
+    }
     notify(view,frame?.result===true?"filled":"noform");
   } catch {
     notify(view,"expired");

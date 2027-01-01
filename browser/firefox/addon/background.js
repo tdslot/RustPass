@@ -13,6 +13,7 @@ function popupStatus() {
 }
 function update(next) {
   state = next;
+  pruneFlows(next);
   if (next !== "connected") selections.clear();
   for (const view of views) {
     try { view.postMessage(view.name.startsWith("inline:") ? state : popupStatus()); } catch { views.delete(view); }

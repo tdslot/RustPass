@@ -169,3 +169,18 @@ beside Fill code. The encrypted listing includes only the configured TOTP
 period in addition to normal entry metadata. The extension computes the
 remaining seconds locally, refreshing at each period boundary. The code
 is requested only after selection. Rebuild RustPass to enable previews.
+
+### Multiple accounts and separate steps (0.6.7)
+
+Create two disposable logins for the same test origin with distinct titles,
+usernames, passwords and test TOTP keys. Start at /username.html and follow
+the links in the same tab. Choose the first account through all three steps.
+Repeat, selecting the other account on the first step. It should appear first
+at the password and code steps. Always select explicitly. The test links
+carry no field values.
+
+A successful fill gives the selected entry priority for up to two minutes
+on the next compatible step in the same tab, pairing, vault and origin.
+This temporary in-memory preference does not expand the eligible set or
+store credentials. Locking, disconnecting, completing OTP or closing the
+tab clears the preference.

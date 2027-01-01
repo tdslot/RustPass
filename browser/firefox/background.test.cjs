@@ -47,7 +47,7 @@ function harness(store=profile(), initial="a".repeat(64)) {
   });
   vm.runInNewContext(fs.readFileSync(__dirname+"/addon/background.js","utf8"),{
     createPairingStore:()=>store,indexedDB:{},crypto,
-    nacl,btoa,browser:{runtime},rustPassChannel,clearTimeout(){},selections:new Map(),listFor:async()=>{},
+    nacl,btoa,browser:{runtime},rustPassChannel,clearTimeout(){},selections:new Map(),pruneFlows(){},listFor:async()=>{},
     setTimeout(fn,ms){callback=fn;time=ms}
   });
   h.open=(url="popup.html")=>onView({name:"status",sender:{id:"test",url},disconnect(){h.denied=true},
@@ -123,7 +123,7 @@ test("native timeout and disconnect during approval discard late replies",async(
   const rustPassChannel=(_,exchange)=>({async start(){},close(){},call:action=>exchange({action})});
   vm.runInNewContext(fs.readFileSync(__dirname+"/addon/background.js","utf8"),{
     createPairingStore:()=>profile(),indexedDB:{},crypto,
-    nacl,btoa,browser:{runtime},rustPassChannel,clearTimeout(){},selections:new Map(),listFor:async()=>{},
+    nacl,btoa,browser:{runtime},rustPassChannel,clearTimeout(){},selections:new Map(),pruneFlows(){},listFor:async()=>{},
     setTimeout(fn,ms){if(ms===8000||ms===90000)timeout=fn;else wait.push(fn)}
   });
   onView({name:"status",sender:{id:"test",url:"popup.html"},onDisconnect:event(()=>{}),

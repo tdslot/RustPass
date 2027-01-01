@@ -52,7 +52,7 @@ function renderMatches() {
   const here = entry => entry.url === listing.origin;
   const rows = listing.entries.filter(entry => query
     ? [entry.title,entry.url].some(value=>value.toLowerCase().includes(query)) : here(entry) || entry.related);
-  rows.sort((a,b)=>Number(here(b))-Number(here(a)) || a.title.localeCompare(b.title));
+  rows.sort((a,b)=>Number(here(b))-Number(here(a)));
   el("matches").textContent = rows.length
     ? (query ? "Vault results" : rows.some(e=>e.related) ? "This site and related logins" : "This site") + " · " + rows.length
     : query ? "No results" : "No matches here. Search by title or host.";
