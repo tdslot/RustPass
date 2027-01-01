@@ -17,11 +17,11 @@
         status.textContent=({
           opened:"Test sign-in successful.",
           badge:"Open the marked RustPass icon to review your login.",
-          skipped:"No change suggested. Check for a matching or duplicate account.",
+          skipped:"No change suggested. The login is unchanged or has no unique form match.",
           muted:"Login suggestions are off for this site.",
           setup:"Enable Save and update logins in Firefox under Vault settings → Browsers.",
         })[response] || "Open RustPass to check your test vault connection.";
       }
-    } catch { /* Manual toolbar review remains available. */ }
+    } catch { if (status) status.textContent="Check the RustPass connection and try again."; }
   });
 })();

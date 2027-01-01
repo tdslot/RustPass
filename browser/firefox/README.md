@@ -185,7 +185,7 @@ This temporary in-memory preference does not expand the eligible set or
 store credentials. Locking, disconnecting, completing OTP or closing the
 tab clears the preference.
 
-## 0.7.2 · Save in the Firefox toolbar
+## 0.7.5 · Save in the Firefox toolbar
 
 Use a current Firefox desktop build, a disposable vault, synthetic accounts
 and the matching GUI and proxy. Build both binaries and reload the add-on
@@ -210,6 +210,8 @@ and demo page. Run `cargo test --locked --lib smart_save`,
 5. Save the vault if auto-save is off. Check for save errors, reopen the vault
    and verify the password history if enabled.
 
-Only the local Orbit fixture simulates successful sign-in. Other supported
-sites use Settings → Enter login manually. No general website monitoring.
+The local Orbit fixture is the only supported success signal. Start with a
+new account for this test. Existing entries without the exact form fingerprint
+are never overwritten or silently duplicated. The toolbar has no manual
+capture option. Passkey authentication does not create a password offer.
 The standalone save.html preview still uses in-memory data.

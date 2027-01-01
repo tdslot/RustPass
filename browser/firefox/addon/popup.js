@@ -25,7 +25,6 @@ function showPairingId(id) {
   line.textContent = id ? "Pairing ID · " + id : "";
 }
 const notes = {
-  reviewing:"Checking this account…",
   setup:"In RustPass, open Vault settings → Browsers. Enable “Save and update logins in Firefox” for this pairing, apply and save the test vault.",
   skipped:"No change suggested. The login may already match or need manual review.",
   saved:"Login added. Save the vault if auto-save is off.",
@@ -45,29 +44,6 @@ const notes = {
 };
 const preview=globalThis.rustPassCountdown();
 let listing;
-function closeEditor() {
-  el("save-user").value = el("save-password").value = "";
-  el("editor").hidden = true;
-  el("new-login").hidden = false;
-}
-el("new-login").onclick = () => {
-  el("editor").hidden = false;
-  el("new-login").hidden = true;
-  el("save-user").focus();
-};
-el("cancel-save").onclick = closeEditor;
-el("review").onclick = event => {
-  if (!event.isTrusted || !listing?.save) return;
-  const login=el("save-user").value, password=el("save-password").value;
-  if (!login.trim() || !password) return;
-  view.postMessage({reviewLogin:"manual",login,password});
-  settings(false);
-};
-el("save-demo").onclick = event => {
-  if (!event.isTrusted || !listing?.save?.demo) return;
-  view.postMessage({reviewLogin:"demo"});
-  settings(false);
-};
 el("mute-save").onclick = event => {
   if (event.isTrusted && listing?.save?.muted) view.postMessage({savePreference:"resume"});
 };
@@ -138,7 +114,6 @@ function clearSearch() {
   el("entry-title").value="";
   el("offer").hidden=true;
   for(const id of ["offer-site","offer-user","folder-name","folder-reason","folder-rows"]) el(id).textContent="";
-  closeEditor();
   el("save-tools").hidden = true;
   el("settings-site").textContent = "";
   preview.reset();
@@ -192,8 +167,7 @@ view.onMessage.addListener(message => {
     if (message.event === "entries") {
       clearSearch();
       listing = message;
-      el("save-tools").hidden = !message.save;
-      el("save-demo").hidden = !message.save?.demo || message.save.muted;
+      el("save-tools").hidden = !message.save?.muted;
       el("settings-site").textContent = message.origin;
       el("mute-save").hidden = !message.save?.muted;
       el("search").hidden = false;
@@ -239,7 +213,6 @@ el("pair").onclick = () => view.postMessage("pair");
 el("retry").onclick = () => view.postMessage("retry");
 
 function settings(open){
-  closeEditor();
   el("settings").hidden=!open;
   el("home").hidden=open;
   el("settings-toggle").setAttribute("aria-expanded",String(open));

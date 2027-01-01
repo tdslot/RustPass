@@ -176,7 +176,7 @@ browser.runtime.onConnect.addListener(view => {
     // Only a deliberate popup action may request desktop attention.
     // Never carry that intent over a reconnect or a scheduled status check.
     if (cmd?.offerAction) { void settleOffer(view,cmd); return; }
-    if (cmd?.reviewLogin || cmd?.savePreference) { void requestSave(view,cmd); return; }
+    if (cmd?.savePreference==="resume") { void resumeSuggestions(view); return; }
     if (cmd?.fill) { void fillSelection(view,cmd.fill); return; }
     if (cmd === "unlock" && state === "locked" && connection) {
       if (connection.busy) view.postMessage("locked");

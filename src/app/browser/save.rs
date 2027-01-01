@@ -2,7 +2,6 @@
 use super::search::{Scope, has_url, origin, related};
 use crate::model::{Database, Entry, Group, ProtectedString};
 use crate::proxy::{entry_origin_decision, normalize_origin};
-use eframe::egui;
 use serde_json::Value;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -218,7 +217,9 @@ impl Offer {
     }
 }
 
-pub(super) struct Review {
+const FORM_ID: &str = "RustPass-Login-Form-v1";
+
+struct Review {
     scope: Scope,
     session: Uuid,
     site: String,
@@ -227,7 +228,7 @@ pub(super) struct Review {
     password: ProtectedString,
     plan: Plan,
     selected: Option<Uuid>,
-    query: String,
+    fingerprint: String,
     pub(super) deadline: Instant,
 }
 
@@ -236,6 +237,10 @@ impl Review {
         let site = req["submitUrl"].as_str()?;
         let login = req["login"].as_str()?;
         let password = req["password"].as_str()?;
+        let fingerprint = req["fingerprint"].as_str()?;
+        if fingerprint.len() != 64 || !fingerprint.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
         if login.is_empty() || login.trim() != login || login.len() > 256
             || login.chars().any(char::is_control) || password.is_empty()
             || password.len() > 4096 || password.contains('\0')
@@ -243,8 +248,9 @@ impl Review {
             return None;
         }
         let plan = Plan::build(db, site, login)?;
-        let selected = if let Some((folder, _, old)) = &plan.existing {
-            if old.as_str() == password {
+        let selected = if let Some((folder, uuid, old)) = &plan.existing {
+            let entry = db.root.find_entry_by_uuid(*uuid)?;
+            if old.as_str() == password || entry.custom_data.get(FORM_ID)?.as_str() != fingerprint {
                 return None;
             }
             Some(*folder)
@@ -254,51 +260,12 @@ impl Review {
         Some(Self {
             scope, session, site: site.into(), title: suggested_title(site)?, login: login.into(),
             password: ProtectedString::new(password), plan, selected,
-            query: String::new(), deadline: Instant::now() + Duration::from_secs(60),
+            fingerprint: fingerprint.into(), deadline: Instant::now() + Duration::from_secs(60),
         })
     }
 
     pub(super) fn live(&self, db: &Database, session: Uuid) -> bool {
         self.session == session && Instant::now() < self.deadline && self.scope.valid(db)
-    }
-
-    pub(super) fn show(&mut self, ui: &mut egui::Ui) -> Option<&'static str> {
-        ui.monospace(&self.site);
-        ui.label(&self.login);
-        ui.add_space(8.0);
-        if self.plan.existing.is_some() {
-            ui.label("Only the password will change. Saved in");
-            let folder = self.plan.folders.iter().find(|f| Some(f.id) == self.selected)?;
-            ui.strong(folder.path.as_str());
-            return Some("Update password");
-        }
-        ui.label("Save in");
-        ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Search groups or paths"));
-        let query = self.query.to_lowercase();
-        let mut found = false;
-        egui::ScrollArea::vertical().max_height(175.0).show(ui, |ui| {
-            for folder in &self.plan.folders {
-                let path = folder.path.to_lowercase();
-                if !query.split_whitespace().all(|word| path.contains(word)) {
-                    continue;
-                }
-                found = true;
-                ui.selectable_value(&mut self.selected, Some(folder.id), folder.path.as_str());
-                if self.selected == Some(folder.id) && !folder.reason().is_empty() {
-                    ui.small(folder.reason());
-                }
-            }
-            if !found {
-                ui.label("No matching groups");
-            }
-        });
-        let folder = self.plan.folders.iter().find(|f| Some(f.id) == self.selected)?;
-        let selected_path = folder.path.to_lowercase();
-        if !query.split_whitespace().all(|word| selected_path.contains(word)) {
-            return None;
-        }
-        ui.strong(format!("Destination: {}", folder.path));
-        Some("Save login")
     }
 
     pub(super) fn apply(&self, db: &mut Database, session: Uuid) -> Option<()> {
@@ -319,12 +286,16 @@ impl Review {
                 return None;
             }
             let entry = group.entries.iter_mut().find(|entry| entry.uuid == uuid)?;
+            if entry.custom_data.get(FORM_ID)? != &self.fingerprint {
+                return None;
+            }
             entry.push_history_snapshot(db.meta.history_max_items);
             entry.password = self.password.clone();
             entry.times.touch_modified();
         } else {
             let mut entry = Entry::new(self.title.clone());
             entry.url = self.site.clone();
+            entry.custom_data.insert(FORM_ID.into(), self.fingerprint.clone());
             entry.username = self.login.clone();
             entry.password = self.password.clone();
             group.entries.push(entry);
@@ -347,7 +318,7 @@ mod tests {
         let key = base64::engine::general_purpose::STANDARD.encode([7; 32]);
         let request = json!({
             "keys":[{"id":"lab","key":key}], "hash":database_hash(&db),
-            "submitUrl":"https://gitlab.com", "login":"demo", "password":"sample"
+            "submitUrl":"https://gitlab.com", "login":"demo", "password":"sample", "fingerprint":"a".repeat(64)
         });
         (db, Uuid::new_v4(), request)
     }
@@ -441,6 +412,7 @@ mod tests {
         let mut folder = Group::new("Team");
         let mut entry = account("https://gitlab.com/accounts");
         entry.notes = "preserve".into();
+        entry.custom_data.insert(FORM_ID.into(), "a".repeat(64));
         folder.entries.push(entry);
         db.root.children.push(folder);
         let review = Review::prepare(&db, session, Scope::parse(&db, &req).unwrap(), &req).unwrap();
@@ -460,7 +432,26 @@ mod tests {
         assert_eq!(entry.password.as_str(), "sample");
         assert_eq!(entry.history[0].password.as_str(), "previous");
         assert_eq!(entry.notes, "preserve");
+        assert_eq!(entry.custom_data.get(FORM_ID), Some(&"a".repeat(64)));
         assert_eq!(entry.url, "https://gitlab.com/accounts");
+    }
+
+    #[test]
+    fn smart_save_requires_exact_form_and_rechecks_before_writing() {
+        let (mut db, session, req) = setup();
+        db.root.entries.push(account("https://gitlab.com"));
+        let prepare = |db: &Database| {
+            Review::prepare(db, session, Scope::parse(db, &req).unwrap(), &req)
+        };
+        assert!(prepare(&db).is_none());
+        db.root.entries[0].custom_data.insert(FORM_ID.into(), "b".repeat(64));
+        assert!(prepare(&db).is_none());
+        db.root.entries[0].custom_data.insert(FORM_ID.into(), "a".repeat(64));
+        let review = prepare(&db).unwrap();
+        db.root.entries[0].custom_data.remove(FORM_ID);
+        assert!(review.apply(&mut db, session).is_none());
+        assert_eq!(db.root.entries[0].password.as_str(), "previous");
+        assert!(db.root.entries[0].history.is_empty());
     }
 
     #[test]

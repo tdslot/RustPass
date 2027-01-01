@@ -22,15 +22,15 @@ function lab() {
   }},scripting:{async executeScript({args,target}){
     assert.equal(target.documentIds[0],"doc");
     reads.push(args[1]);
-    return [{frameId:0,documentId:"doc",result:args[1]?{login:"demo",password:"sample",siteName:"Orbit"}:{siteName:"Orbit"}}];
+    return [{frameId:0,documentId:"doc",result:args[1]?{login:"demo",password:"sample",siteName:"Orbit",shape:["post","email","password"]}:{siteName:"Orbit"}}];
   }}};
   const h=vm.createContext({connection,browser,URL,setTimeout:()=>42,state:"connected",views:new Set([view]),
     selections:new Map([[view,session]]),pairing:{hash:"vault",id:"lab",key:"test"},
     currentTab:async()=>tab,notify:(v,event,data)=>messages.push({event,data}),
-    hintKey:async()=>"site",timer:1,clearTimeout,schedule(){}});
+    hintKey:async kind=>kind==="form-v1"?"a".repeat(64):"site",timer:1,clearTimeout,schedule(){}});
   vm.runInContext(source,h);
   return {calls,messages,preferences,reads,session,h,view,
-    prepare:()=>h.saveOptions(session,h.pairing),send:cmd=>h.requestSave(view,cmd)};
+    prepare:()=>h.saveOptions(session,h.pairing)};
 }
 
 test("manifest loads the save handler before the popup port listener",()=>{
@@ -39,61 +39,48 @@ test("manifest loads the save handler before the popup port listener",()=>{
   for(const file of scripts) new vm.Script(fs.readFileSync(path.join(root,file),"utf8"));
 });
 
-test("lab probe is metadata only, review is one-shot and origin bound",async()=>{
+test("opening the toolbar never reads form values or starts a review",async()=>{
   const l=lab();
-  assert.equal((await l.prepare()).demo,true);
-  assert.deepEqual(l.reads,[false]);
-  await l.send({reviewLogin:"demo",submitUrl:"https://other.example"});
-  await l.send({reviewLogin:"demo"});
-  assert.deepEqual(l.reads,[false,true]);
-  assert.equal(l.calls.length,1);
-  assert.equal(l.calls[0].action,"rustpass-plan-login");
-  assert.equal(l.calls[0].data.submitUrl,l.session.origin);
-  assert.equal(l.calls[0].data.password,"sample");
-  assert(!JSON.stringify(l.messages).includes("sample"));
+  await l.prepare();
+  assert.deepEqual(l.reads,[]);
+  assert.deepEqual(l.calls,[]);
+  assert.doesNotMatch(fs.readFileSync(path.join(root,"background.js"),"utf8"),/reviewLogin/);
 });
 
 test("mute and resume only persist the scoped preference",async()=>{
-  const l=lab();
-  await l.prepare();
-  await l.send({savePreference:"mute"});
-  await l.send({reviewLogin:"demo"});
+  const l=reviewLab();
+  await l.start();
+  l.show();
+  await l.h.settleOffer(l.view,{offerAction:"mute"});
   assert.deepEqual(l.preferences,{"muteSave:site":true});
-  assert.equal(l.calls.length,0);
-  await l.send({savePreference:"resume"});
+  l.h.selections.set(l.view,l.session);
+  await l.prepare();
+  await l.h.resumeSuggestions(l.view);
   assert.deepEqual(l.preferences,{});
-  await l.send({reviewLogin:"demo"});
-  assert.equal(l.calls.length,1);
 });
 
-test("navigation, lock, inline senders and invalid fields cannot write",async()=>{
+test("navigation, lock and non-lab sites cannot start login review",async()=>{
   for(const change of [
     l=>l.h.currentTab=async()=>({id:1,url:"https://other.example"}),
-    l=>l.h.state="locked",l=>l.session.inline=true,l=>l.h.views.clear()
+    l=>l.h.state="locked",
+    l=>l.sender.url=l.sender.tab.url="https://example.org/path"
   ]){
-    const l=lab();
-    await l.prepare();
+    const l=reviewLab();
     change(l);
-    await l.send({reviewLogin:"demo"});
+    await l.start();
     assert.equal(l.calls.length,0);
-    assert.deepEqual(l.reads,[false]);
+    assert.deepEqual(l.reads,[]);
   }
-  const l=lab();
-  await l.prepare();
-  await l.send({reviewLogin:"manual",login:"",password:"sample"});
-  assert.equal(l.calls.length,0);
 });
 
-test("ordinary HTTPS pages never get a form probe and manual mode uses the active origin",async()=>{
-  const l=lab();
-  l.session.tab.url="https://example.org/path";
-  l.session.origin="https://example.org";
-  await l.prepare();
-  await l.send({reviewLogin:"demo"});
-  await l.send({reviewLogin:"manual",login:"demo",password:"sample"});
-  assert.equal(l.calls.length,1);
+test("lab review includes a fingerprint but the toolbar receives no secrets",async()=>{
+  const l=reviewLab();
+  await l.start();
+  assert(l.show());
+  assert.equal(l.calls[0].action,"rustpass-plan-login");
   assert.equal(l.calls[0].data.submitUrl,l.session.origin);
-  assert.deepEqual(l.reads,[]);
+  assert.equal(l.calls[0].data.fingerprint,"a".repeat(64));
+  assert(!JSON.stringify(l.messages).includes("sample"));
 });
 
 test("fixture requires successful, visible top-level demo fields before reading",()=>{
@@ -114,24 +101,32 @@ test("fixture requires successful, visible top-level demo fields before reading"
   const ctx=vm.createContext({browser:{},window:top,top,location:{href},HTMLInputElement:Input,
     document:{visibilityState:"visible",querySelector:()=>null}});
   vm.runInContext(source,ctx);
-  assert.equal(ctx.testLogin(href,true,null),false);
+  function click(){
+    ctx.__rpDemoClick="bound";
+    return ctx.testLogin(href,"bound");
+  }
+  assert.equal(click(),false);
   ctx.document.querySelector=selector=>selector.startsWith("meta")?{content:"Orbit"}:form;
-  assert.equal(ctx.testLogin(href,false,null).siteName,"Orbit");
-  assert.equal(ctx.testLogin(href,false,"bound"),false);
-  ctx.__rustPassDocument={token:"bound",href};
-  assert.equal(ctx.testLogin(href,false,"bound").siteName,"Orbit");
-  assert.equal(ctx.testLogin(href,false,"stale"),false);
+  assert.equal(ctx.testLogin(href,"stale"),false);
   form.elements.push(user);
-  assert.equal(ctx.testLogin(href,true,null),false);
+  assert.equal(click(),false);
   form.elements.pop();
-  assert.equal(reads,0);
   pass.autocomplete="one-time-code";
-  assert.equal(ctx.testLogin(href,true,null),false);
+  assert.equal(click(),false);
+  assert.equal(reads,0);
   pass.autocomplete="current-password";
-  assert.equal(ctx.testLogin(href,true,null).login,"sample");
+  const first=click();
+  assert.equal(first.login,"sample");
+  assert.equal(first.siteName,"Orbit");
   assert.equal(reads,2);
+  assert.equal(ctx.testLogin(href,"bound"),false);
+  assert(!JSON.stringify(first.shape).includes("sample"));
+  form.elements.unshift({type:"button"});
+  assert.deepEqual(click().shape,first.shape);
+  user.name="different";
+  assert.notDeepEqual(click().shape,first.shape);
   ctx.window={};
-  assert.equal(ctx.testLogin(href,true,null),false);
+  assert.equal(click(),false);
 });
 
 test("Orbit sign-in ignores injected controls and invalidates success on edits",()=>{
@@ -260,11 +255,11 @@ test("toolbar shows the recommended path and keeps password updates in their gro
   }
 });
 
-test("connected toolbar keeps manual tools in settings and mute in the actual offer",()=>{
+test("toolbar has no manual save controls and only exposes resume on muted sites",()=>{
   const html=fs.readFileSync(path.join(root,"popup.html"),"utf8");
   const search=html.split('<section id="search"')[1].split("</section>")[0];
   assert.doesNotMatch(search,/<button/);
-  assert.match(html.split('<section id="settings"')[1],/id="new-login"/);
+  assert.doesNotMatch(html,/new-login|save-demo|save-password|save-user|Enter login manually/);
   assert.match(html.split('<section id="offer"')[1].split("</section>")[0],/id="mute-offer"/);
   const elements={},sent=[];
   let receive;
@@ -278,19 +273,13 @@ test("connected toolbar keeps manual tools in settings and mute in the actual of
   receive(entries);
   assert.equal(elements.retry.hidden,true);
   assert.equal(elements["mute-save"].hidden,true);
+  assert.equal(elements["save-tools"].hidden,true);
   assert.equal(elements["settings-site"].textContent,entries.origin);
   receive({...entries,save:{muted:true}});
   assert.equal(elements["mute-save"].hidden,false);
   elements["mute-save"].onclick({isTrusted:true});
   assert.equal(sent[0].savePreference,"resume");
-  elements.settings.hidden=false;
-  elements["new-login"].onclick();
-  elements["save-user"].value="demo";
-  elements["save-password"].value="sample";
-  elements.review.onclick({isTrusted:true});
-  assert.equal(sent[1].reviewLogin,"manual");
-  assert.equal(elements.settings.hidden,true);
-  assert.equal(elements["save-password"].value,"");
+  assert.equal(elements["save-tools"].hidden,false);
   receive("offline");
   assert.equal(elements.retry.hidden,false);
   assert.equal(elements["settings-site"].textContent,"");

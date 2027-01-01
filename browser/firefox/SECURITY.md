@@ -100,7 +100,7 @@ No search terms, field values or OTP seeds are recorded. A learned choice
 only affects ordering or field selection after a click. It cannot authorize
 a different origin. Clear learned choices separately from revoking pairings.
 
-## Toolbar login review (0.7.2)
+## Toolbar login review (0.7.5)
 
 A separate per-pairing browser_save grant defaults off. It requires a valid
 search-enabled association. Enable it only for a trusted test profile. It
@@ -116,7 +116,12 @@ The background script checks the active tab, document binding, origin and
 mute preference before sending the proposal over the boxed lab channel.
 The dedicated toolbar UI receives the account name and group choices,
 never the proposed password or association key. The page cannot confirm
-a write. Other sites require manual entry in the packaged popup.
+a write. There is no manual password capture in the popup. An exact
+origin, username and form fingerprint must identify one eligible entry
+before an update is offered. The fingerprint in entry custom data covers
+origin, path, form and field structure, excluding input values. It does
+not prove sign-in success or authorize a write. Older entries without it
+require manual editing in RustPass. Passkey assertions are separate.
 
 A single in-memory offer expires after 60 seconds. The GUI binds its random
 ticket to the pairing, vault session, origin, username, proposed password

@@ -1,12 +1,9 @@
 "use strict";
 
-// Run only on the explicit loopback fixture. A probe returns a boolean.
-// Read on a trusted Orbit success click or explicit toolbar review only.
-function testLogin(href, read, token, click) {
-  if (click && globalThis.__rpDemoClick!==click) return false;
-  // When Firefox omits documentId, require the isolated top-frame binding.
-  if (token!==null && (!token || globalThis.__rustPassDocument?.token!==token ||
-      globalThis.__rustPassDocument.href!==href)) return false;
+// A single trusted success event on the local fixture is required.
+function testLogin(href, click) {
+  if (!click || globalThis.__rpDemoClick!==click) return false;
+  delete globalThis.__rpDemoClick;
   if (window!==top || document.visibilityState!=="visible" || location.href!==href ||
       !/^http:\/\/(127\.0\.0\.1|localhost):\d+\/(index\.html)?$/.test(href)) return false;
   const form=document.querySelector("form[data-rustpass-lab='success']");
@@ -23,15 +20,17 @@ function testLogin(href, read, token, click) {
   // Use the site label only on this known fixture. Never copy arbitrary tab titles.
   const label=document.querySelector('meta[name="application-name"]')?.content?.trim();
   const siteName=label && /^[\p{L}\p{N} ._-]{1,64}$/u.test(label) ? label : "";
-  return read ? {login:user.value,password:pass.value,siteName} : {siteName};
+  // Stable form identity excludes values and unrelated injected controls.
+  const shape=[form.method,form.id,form.name,...[user,pass].map(f=>[f.id,f.name,f.type,f.autocomplete])];
+  return {login:user.value,password:pass.value,siteName,shape};
 }
 
-async function fixture(session,read) {
+async function fixture(session) {
   const {tab,documentId}=session;
-  if ((!documentId && !session.token && !session.click) || !/^http:\/\/(127\.0\.0\.1|localhost):\d+\/(index\.html)?$/.test(tab.url)) return false;
+  if (!session.click || !/^http:\/\/(127\.0\.0\.1|localhost):\d+\/(index\.html)?$/.test(tab.url)) return false;
   const [frame]=await browser.scripting.executeScript({
     target:documentId ? {tabId:tab.id,documentIds:[documentId]} : {tabId:tab.id,frameIds:[0]},
-    func:testLogin,args:[tab.url,read,documentId || session.click ? null : session.token,session.click]
+    func:testLogin,args:[tab.url,session.click]
   });
   return frame?.frameId===0 && (!documentId || frame.documentId===documentId) && frame.result;
 }
@@ -39,13 +38,10 @@ async function fixture(session,read) {
 async function saveOptions(session,pair) {
   session.preference="muteSave:"+await hintKey(pair.hash,pair.id,session.origin);
   const muted=(await browser.storage.local.get(session.preference))[session.preference]===true;
-  const probe=!muted && await fixture(session,false).catch(()=>false);
-  session.demo=!!probe;
-  session.siteName=probe?.siteName;
-  return {muted,demo:session.demo};
+  return {muted};
 }
 
-async function requestSave(view,cmd) {
+async function resumeSuggestions(view) {
   const session=selections.get(view), c=connection, pair=pairing;
   if (!session?.preference || session.inline || !views.has(view) || view.name!=="status" ||
       state!=="connected" || !pair || !c) return notify(view,"expired");
@@ -59,29 +55,8 @@ async function requestSave(view,cmd) {
   };
   try {
     if (!await valid()) return notify(view,"expired");
-    if (cmd.savePreference) {
-      if (cmd.savePreference==="mute") await browser.storage.local.set({[session.preference]:true});
-      else if (cmd.savePreference==="resume") await browser.storage.local.remove(session.preference);
-      else return;
-      const save=await saveOptions(session,pair);
-      if (await valid()) notify(view,"entries",{origin:session.origin,entries:session.entries,field:session.field,save});
-      return;
-    }
-    let values;
-    if (cmd.reviewLogin==="manual") values=cmd;
-    else if (cmd.reviewLogin==="demo" && session.demo &&
-      !(await browser.storage.local.get(session.preference))[session.preference])
-      values=await fixture(session,true);
-    const {login,password}=values||{};
-    if (typeof login!=="string" || !login || login.trim()!==login || login.length>256 ||
-        typeof password!=="string" || !password || password.length>4096 || !await valid())
-      return notify(view,"saveError");
-    selections.delete(view);
-    notify(view,"reviewing");
-    const result=await planOffer(c,pair,session,login,password);
-    if (connection!==c) return;
-    if (result==="ready") showOffer(view,session.tab,pair);
-    else notify(view,result);
+    await browser.storage.local.remove(session.preference);
+    if (await valid()) notify(view,"entries",{origin:session.origin,entries:session.entries,field:session.field,save:{muted:false}});
   } catch {
     notify(view,"saveError");
   } finally {
@@ -115,7 +90,7 @@ function authFor(pair,origin){
 }
 async function planOffer(c,pair,session,login,password){
   const {origin,tab,preference}=session;
-  const reply=await c.channel.call("rustpass-plan-login",{...authFor(pair,origin),login,password});
+  const reply=await c.channel.call("rustpass-plan-login",{...authFor(pair,origin),login,password,fingerprint:session.fingerprint});
   const active=await currentTab();
   if (connection!==c || pairing!==pair || state!=="connected" ||
       active?.id!==tab.id || active.url!==tab.url) return "expired";
@@ -183,9 +158,12 @@ async function orbitReview(message,sender){
     const preference="muteSave:"+await hintKey(pair.hash,pair.id,origin);
     if ((await browser.storage.local.get(preference))[preference]) return "muted";
     const session={tab,origin,preference,documentId:sender.documentId,click:message.orbitReview};
-    const values=await fixture(session,true);
+    const values=await fixture(session);
     if (!values?.login || !values.password || values.login.length>256 || values.password.length>4096 ||
         connection!==c || pairing!==pair) return;
+    if (!Array.isArray(values.shape)) return;
+    session.fingerprint=await hintKey("form-v1",origin,new URL(url).pathname,values.shape);
+    if (connection!==c || pairing!==pair || state!=="connected") return;
     session.siteName=values.siteName;
     result=await planOffer(c,pair,session,values.login,values.password);
   } finally {
