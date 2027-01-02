@@ -23,7 +23,12 @@ Read SECURITY.md before pairing.
        sh install-host.sh /absolute/path/to/target/debug/rustpass-proxy
 
    The helper requires Python 3, creates one per-user Firefox manifest and
-   refuses to overwrite existing files. Keep the executable at this path.
+   refuses to overwrite existing files by default. After moving a checkout,
+   append `--repair-missing` to the install command to replace a missing lab
+   proxy path. This keeps the original manifest as `.json.bak` and refuses
+   to replace a different live proxy or an existing backup. To check the
+   registration while the desktop is running, use
+   `python3 browser/firefox/diagnose.py --config <settings-file>` from the repo root.
 4. Open Firefox → about:debugging#/runtime/this-firefox → Load Temporary
    Add-on → select addon/manifest.json. Open the toolbar popup. Click
    **Pair test vault**, then select **Pair & fill** once in RustPass for a
