@@ -232,9 +232,14 @@ pub fn nav_row(
         rect.width() - 52.0 - count_w,
     );
     let pos = pos2(rect.left() + 43.0, rect.center().y - text.size().y * 0.5);
+    let clipped = text.elided;
     ui.painter().galley(pos, text, palette.text_primary);
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, label));
-    response
+    if clipped {
+        response.on_hover_text(label)
+    } else {
+        response
+    }
 }
 
 /// Paints a muted right-aligned count and returns the width it occupies.
@@ -582,8 +587,17 @@ pub(super) fn settings_panes<P: Copy + PartialEq, R>(
 ) {
     let height = (ui.ctx().content_rect().height() - 144.0).clamp(200.0, 488.0);
     let width = ui.available_width();
-    let side = (width * 0.24).clamp(158.0, 192.0);
     let gap = 16.0;
+    // Match nav_row's typeface and icon gutters. Reserve room for the settings form.
+    let preferred = (width * 0.24).clamp(158.0, 192.0);
+    let limit = (width - gap - 300.0).clamp(120.0, 256.0);
+    let mut side = preferred.min(limit);
+    for &(_, _, title) in pages {
+        let font = FontId::new(14.5, semibold());
+        let color = palette.text_primary;
+        let label = ui.painter().layout_no_wrap(title.to_owned(), font, color);
+        side = side.max(label.size().x.ceil() + 54.0).min(limit);
+    }
     let main = (width - side - gap).max(300.0);
     let mut index = pages.iter().position(|item| item.0 == current).unwrap_or(0);
     ui.spacing_mut().item_spacing.x = gap;
