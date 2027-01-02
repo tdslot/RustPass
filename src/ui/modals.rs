@@ -1947,6 +1947,36 @@ impl DbSettingsModal {
                         t.dbs_firefox_notice,
                         palette,
                     );
+                    if !connection.grants.is_empty() {
+                        ui.label(semibold_text(t.fx_quick_grants, 13.0));
+                        if connection.grants.iter().any(|grant| grant.revoke) {
+                            ui.colored_label(palette.warning, t.dbs_connections_hint);
+                        }
+                        for grant in &mut connection.grants {
+                            ui.push_id(&grant.uuid, |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    let action = if grant.revoke {
+                                        t.dbs_undo
+                                    } else {
+                                        t.dbs_revoke
+                                    };
+                                    if settings_secondary(ui, action, palette) {
+                                        grant.revoke = !grant.revoke;
+                                    }
+                                    ui.vertical(|ui| {
+                                        if let Some(title) = &grant.title {
+                                            ui.add(egui::Label::new(title.as_str()).truncate());
+                                        }
+                                        ui.label(format!(
+                                            "{} · ID {:.8}",
+                                            grant.origin, grant.uuid
+                                        ))
+                                        .on_hover_text(&grant.uuid);
+                                    });
+                                });
+                            });
+                        }
+                    }
                 }
             });
         }
@@ -2303,6 +2333,18 @@ mod tests {
             &[1; 32],
             Some(crate::proxy::FIREFOX),
         );
+        assert!(crate::proxy::set_firefox_search_enabled(
+            &mut db, "desktop", &[1; 32], true
+        ));
+        let mut account = Entry::new("Example");
+        account.url = "https://example.test".into();
+        assert!(crate::proxy::firefox_permissions::remember(
+            &mut db,
+            "desktop",
+            &account.uuid.simple().to_string(),
+            &account.url
+        ));
+        db.root.entries.push(account);
         let original = db.kdf.clone();
         let mut draft = DbSettingsModal::default();
         draft.load_from(&db);
@@ -2312,7 +2354,7 @@ mod tests {
             crate::settings::ThemeChoice::WorkspaceLight,
         ] {
             let palette = crate::ui::themes::apply_theme(&ctx, choice);
-            for lang in [Language::English, Language::French] {
+            for &lang in Language::ALL {
                 for page in [
                     VaultPage::General,
                     VaultPage::Security,

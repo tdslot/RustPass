@@ -1,6 +1,7 @@
 //! Metadata listing and selection share the same authentication and eligibility rules.
 use super::Session;
 use crate::model::{Database, Entry};
+use crate::proxy::firefox_permissions::quick_accounts;
 use crate::proxy::{
     CHANNEL_ASSOCIATED_KEY, ENTRY_BROWSER_SETTINGS_KEY, database_hash, decode_association_key,
     firefox_search_enabled,
@@ -90,8 +91,11 @@ fn metadata(db: &Database, entry: &Entry, page: &str) -> Option<Value> {
         .then(|| json!({"uuid":entry.uuid.simple().to_string(),"title":entry.title,"url":saved}))
 }
 
-fn listing(db: &Database, page: &str, site_only: bool) -> Value {
+fn listing(db: &Database, page: &str, pairing: Option<&str>) -> Value {
     // Include the exact 32-character response nonce added by the encrypted channel.
+    let quick = pairing
+        .map(|id| quick_accounts(db, id, page))
+        .unwrap_or_default();
     let hash = database_hash(db);
     let nonce = "0".repeat(32);
     let envelope = json!({"success":"true","hash":hash,"entries":[],"nonce":nonce});
@@ -104,11 +108,14 @@ fn listing(db: &Database, page: &str, site_only: bool) -> Value {
         }
         groups.extend(group.children.iter().rev());
         for entry in &group.entries {
-            let Some(row) = metadata(db, entry, page) else {
+            let Some(mut row) = metadata(db, entry, page) else {
                 continue;
             };
-            if site_only && row["url"] != page {
+            if pairing.is_some() && row["url"] != page {
                 continue;
+            }
+            if row["uuid"].as_str().is_some_and(|id| quick.contains(id)) {
+                row["quickFill"] = json!(true);
             }
             bytes += row.to_string().len() + usize::from(!rows.is_empty());
             if rows.len() == MAX_ROWS || bytes > MAX_BYTES {
@@ -143,9 +150,9 @@ fn authorized(session: &Session, db: &Database, request: &Value) -> Option<Strin
 
 pub(super) fn list(session: &Session, db: &Database, request: &Value) -> Value {
     match authorized(session, db, request) {
-        Some(page) if request["action"] == "get-database-entries" => listing(db, &page, false),
+        Some(page) if request["action"] == "get-database-entries" => listing(db, &page, None),
         Some(page) if request["action"] == "get-logins" && request["url"] == page => {
-            listing(db, &page, true)
+            listing(db, &page, request["keys"][0]["id"].as_str())
         }
         _ => json!({"error":"Search unavailable","errorCode":"15"}),
     }
@@ -157,6 +164,8 @@ pub(in crate::app::browser) struct Selection {
     pub(in crate::app::browser) title: String,
     pub(in crate::app::browser) saved: String,
     pub(in crate::app::browser) page: String,
+    pub(in crate::app::browser) site: bool,
+    pub(in crate::app::browser) quick: bool,
     login: crate::model::ProtectedString,
     password: crate::model::ProtectedString,
 }
@@ -174,7 +183,16 @@ impl Selection {
 
 pub(super) fn select(session: &Session, db: &Database, req: &Value) -> Option<Selection> {
     let page = authorized(session, db, req)?;
-    let id = req["url"].as_str()?.strip_prefix("keepassxc://by-uuid/")?;
+    let url = req["url"].as_str()?;
+    let site = url == page;
+    let id = if site {
+        req["siteEntry"].as_str()?
+    } else {
+        if req.get("siteEntry").is_some() || req.get("quickFill").is_some() {
+            return None;
+        }
+        url.strip_prefix("keepassxc://by-uuid/")?
+    };
     let uuid = uuid::Uuid::parse_str(id).ok()?;
     if uuid.simple().to_string() != id {
         return None;
@@ -196,7 +214,16 @@ pub(super) fn select(session: &Session, db: &Database, req: &Value) -> Option<Se
     }
     let entry = found?;
     let row = metadata(db, entry, &page)?;
+    let quick = site && req["quickFill"].as_bool()?;
+    if site
+        && (row["url"] != page
+            || quick != quick_accounts(db, req["keys"][0]["id"].as_str()?, &page).contains(id))
+    {
+        return None;
+    }
     Some(Selection {
+        site,
+        quick,
         uuid: id.to_owned(),
         title: entry.title.clone(),
         saved: row["url"].as_str()?.to_owned(),
@@ -294,6 +321,83 @@ mod tests {
     }
 
     #[test]
+    fn firefox_quick_fill_requires_exact_account_pairing_and_live_consent() {
+        use crate::proxy::firefox_permissions::{Draft, remember};
+        let mut db = Database::new("Synthetic");
+        let session = Session::default();
+        let key = [7; 32];
+        let encoded = base64::engine::general_purpose::STANDARD.encode(key);
+        for name in ["one", "two"] {
+            save_association(&mut db, name, name, &key, Some(FIREFOX));
+            assert!(set_firefox_search_enabled(&mut db, name, &key, true));
+        }
+        let mut entry = Entry::new("Example");
+        entry.url = format!("{PAGE}/login");
+        let id = entry.uuid.simple().to_string();
+        db.root.entries.push(entry);
+        let mut other = Entry::new("Other");
+        other.url = PAGE.into();
+        let second = other.uuid.simple().to_string();
+        db.root.entries.push(other);
+        let mut site = json!({"action":"get-logins","hash":database_hash(&db),"url":PAGE,"submitUrl":PAGE,"keys":[{"id":"one","key":encoded}]});
+        site[CHANNEL_ASSOCIATED_KEY] = json!(true);
+        let mut req = site.clone();
+        req["siteEntry"] = json!(id);
+        req["quickFill"] = json!(false);
+        assert!(session.verify(&db, "one", &encoded));
+        assert!(!select(&session, &db, &req).unwrap().quick);
+        req["quickFill"] = json!(true);
+        assert!(select(&session, &db, &req).is_none());
+        assert!(remember(&mut db, "one", &id, PAGE));
+        assert!(select(&session, &db, &req).is_none());
+        assert!(session.clear() && session.verify(&db, "one", &encoded));
+        assert!(select(&session, &db, &req).unwrap().quick);
+        let rows = list(&session, &db, &site);
+        assert_eq!(rows["entries"][0]["quickFill"], true);
+        assert!(rows["entries"][1].get("quickFill").is_none());
+        let mut full = site.clone();
+        full["action"] = json!("get-database-entries");
+        assert!(
+            list(&session, &db, &full)["entries"][0]
+                .get("quickFill")
+                .is_none()
+        );
+        let mut by_id = site.clone();
+        by_id["url"] = json!(format!("keepassxc://by-uuid/{id}"));
+        assert!(!select(&session, &db, &by_id).unwrap().quick);
+        by_id["quickFill"] = json!(true);
+        assert!(select(&session, &db, &by_id).is_none());
+        let mut wrong = req.clone();
+        wrong["siteEntry"] = json!(second);
+        assert!(select(&session, &db, &wrong).is_none());
+        let mut port = req.clone();
+        port["url"] = json!("https://example.test:9999");
+        port["submitUrl"] = port["url"].clone();
+        assert!(select(&session, &db, &port).is_none());
+        let other_session = Session::default();
+        assert!(other_session.verify(&db, "two", &encoded));
+        wrong = req.clone();
+        wrong["keys"][0]["id"] = json!("two");
+        assert!(select(&other_session, &db, &wrong).is_none());
+        db.root.entries[0].custom_data.insert(
+            ENTRY_BROWSER_SETTINGS_KEY.into(),
+            json!({"Deny":[PAGE]}).to_string(),
+        );
+        assert!(select(&session, &db, &req).is_none());
+        db.root.entries[0]
+            .custom_data
+            .remove(ENTRY_BROWSER_SETTINGS_KEY);
+        let mut draft = Draft::load(&db);
+        draft.connections[0].grants[0].revoke = true;
+        assert!(draft.changed() && draft.apply(&mut db));
+        assert!(session.stale(&db, &mut None));
+        assert!(session.clear() && session.verify(&db, "one", &encoded));
+        assert!(select(&session, &db, &req).is_none());
+        req["quickFill"] = json!(false);
+        assert!(!select(&session, &db, &req).unwrap().quick);
+    }
+
+    #[test]
     fn firefox_selection_requires_a_unique_eligible_entry_and_current_consent() {
         let mut db = Database::new("Synthetic");
         let session = Session::default();
@@ -345,7 +449,7 @@ mod tests {
         let expected = json!({
             "uuid":uuid,"title":"Literal {USERNAME}","url":"https://xn--bcher-kva.example:9443"
         });
-        assert_eq!(listing(&db, PAGE, false)["entries"], json!([expected]));
+        assert_eq!(listing(&db, PAGE, None)["entries"], json!([expected]));
         let blank = Entry::new("No site");
         assert_eq!(metadata(&db, &blank, PAGE).unwrap()["url"], "");
         assert!(metadata(&db, &Entry::new("  "), PAGE).is_none());
@@ -366,7 +470,7 @@ mod tests {
         let mut parent = Group::new("Nested");
         parent.children.push(trash);
         db.root.children.push(parent);
-        assert_eq!(listing(&db, PAGE, false)["entries"], json!([]));
+        assert_eq!(listing(&db, PAGE, None)["entries"], json!([]));
         entry.title_protected = true;
         assert!(metadata(&db, &entry, PAGE).is_none());
         entry.title_protected = false;
@@ -390,14 +494,14 @@ mod tests {
     fn firefox_listing_refuses_both_limits_without_partial_results() {
         let mut db = Database::new("Synthetic");
         db.root.entries = (0..MAX_ROWS).map(|_| Entry::new("a")).collect();
-        assert_eq!(listing(&db, PAGE, false)["success"], "true");
+        assert_eq!(listing(&db, PAGE, None)["success"], "true");
         db.root.entries.push(Entry::new("b"));
         let error = json!({"error":"Listing too large","errorCode":"15"});
-        assert_eq!(listing(&db, PAGE, false), error);
+        assert_eq!(listing(&db, PAGE, None), error);
         db.root.entries.truncate(1000);
         for entry in &mut db.root.entries {
             entry.title = "é".repeat(256);
         }
-        assert_eq!(listing(&db, PAGE, false), error);
+        assert_eq!(listing(&db, PAGE, None), error);
     }
 }

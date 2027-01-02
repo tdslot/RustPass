@@ -170,8 +170,10 @@ function createVaultSearch(api, prepare = globalThis.prepareLogin) {
       }
       check(reply.success === "true" && Array.isArray(reply.entries) && reply.entries.length <= 5000);
       const seen = new Set();
+      const quickIds = new Set();
       const rows = reply.entries.map(row => {
-        check(row && Object.keys(row).sort().join(",") === "title,url,uuid");
+        const quick = siteOnly && row?.quickFill === true;
+        check(row && Object.keys(row).sort().join(",") === (quick ? "quickFill,title,url,uuid" : "title,url,uuid"));
         const {title,url,uuid} = row;
         check(typeof title === "string" && title.trim() && [...title].length <= 256 &&
           typeof uuid === "string" && /^[a-f0-9]{32}$/.test(uuid) && !seen.has(uuid));
@@ -182,11 +184,14 @@ function createVaultSearch(api, prepare = globalThis.prepareLogin) {
           check(["https:", "http:"].includes(saved.protocol) && saved.origin === url &&
             !saved.hostname.endsWith("."));
         }
-        return {title,url,uuid};
+        if (quick) quickIds.add(uuid);
+        return quick ? {title,url,uuid,quickFill:true} : {title,url,uuid};
       });
       const after = await inspect();
       check(live() && after.document === before.document && after.url === before.url);
       job.ids = seen;
+      job.siteOnly = siteOnly;
+      job.quickIds = quickIds;
       job.target = after;
       view.postMessage({kind:"listing", rows, origin:before.origin});
     } catch {
@@ -208,10 +213,12 @@ function createVaultSearch(api, prepare = globalThis.prepareLogin) {
     });
   }
 
-  async function fill(view, uuid, lookup) {
+  async function fill(view, uuid, lookup, scope = "all", quick = false) {
     const listing = active.get(view);
     const fail = () => { try { view.postMessage({kind:"fillFailed"}); } catch {} };
     if (pendingFill || !listing?.ids?.has(uuid)) return fail();
+    const siteOnly = scope === "here";
+    if ((siteOnly && !listing.siteOnly) || quick !== (siteOnly && listing.quickIds.has(uuid))) return fail();
     clear(view);
     const job = {...listing.target, token:crypto.randomUUID()};
     pendingFill = job;
@@ -251,10 +258,10 @@ function createVaultSearch(api, prepare = globalThis.prepareLogin) {
       check(result.length === 1 && result[0].documentId === job.document &&
         result[0].frameId === 0 && result[0].result === true && await prepared && live());
       await verify();
-      try { view.postMessage({kind:"approval"}); } catch {}
+      if (!quick) { try { view.postMessage({kind:"approval"}); } catch {} }
       stage = "desktop";
-      job.reviewing = true;
-      const reply = await lookup(job.origin, live, uuid, abort => { job.abort = abort; });
+      job.reviewing = !quick;
+      const reply = await lookup(job.origin, live, uuid, abort => { job.abort = abort; }, siteOnly, view, quick);
       if (reply.errorCode === "7") {
         stage = reply.error === "Approval expired" ? "approval expired (60 s)" : "cancelled";
       }
@@ -294,6 +301,7 @@ function createVaultSearch(api, prepare = globalThis.prepareLogin) {
       // Consume before delivery. A disconnected port cannot be replaced or retried.
       pendingFill = undefined;
       job.port.postMessage({kind:"insert",login:row.login,password:row.password});
+      if (quick) { try { view.postMessage({kind:"filled"}); } catch {} }
     } catch {
       job.stop(stage);
       fail();

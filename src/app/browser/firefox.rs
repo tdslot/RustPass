@@ -126,6 +126,38 @@ impl Peer {
         search::select(&self.session, db, req)
     }
 
+    // Only advance the granting peer after an explicit approval. Other sessions
+    // still observe the revision change and are invalidated as usual.
+    pub(super) fn remember(
+        &self,
+        db: &mut Database,
+        req: &serde_json::Value,
+        shown: &Selection,
+    ) -> bool {
+        if !shown.site || shown.quick || self.select(db, req).as_ref() != Some(shown) {
+            return false;
+        }
+        let Ok(mut guard) = self.session.0.lock() else {
+            return false;
+        };
+        let Some(verified) = guard.as_mut() else {
+            return false;
+        };
+        if !self.live()
+            || verified.revision != revision(db)
+            || !crate::proxy::firefox_permissions::remember(
+                db,
+                &verified.id,
+                &shown.uuid,
+                &shown.page,
+            )
+        {
+            return false;
+        }
+        verified.revision = revision(db);
+        true
+    }
+
     fn close(&self) {
         self.closed.store(true, Ordering::Release);
         self.stream.disconnect_server();
@@ -244,9 +276,10 @@ impl Listener {
                     // The UI owns the approval deadline. A dropped prompt or a
                     // disconnected peer releases the sender, including while queued.
                     let fill = inner["action"] == "get-logins"
-                        && inner["url"]
-                            .as_str()
-                            .is_some_and(|url| url.starts_with("keepassxc://by-uuid/"));
+                        && (inner.get("siteEntry").is_some()
+                            || inner["url"]
+                                .as_str()
+                                .is_some_and(|url| url.starts_with("keepassxc://by-uuid/")));
                     if inner["action"] == "associate" || fill {
                         reply_rx.recv().unwrap_or_else(|_| refused())
                     } else {

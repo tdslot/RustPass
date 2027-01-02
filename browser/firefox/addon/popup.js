@@ -51,7 +51,7 @@ function selectScope(next) {
   for (const id of scopes) node(id).setAttribute("aria-pressed",String(id === next));
 }
 function requestListing() {
-  if (pending || full || scope === "fav" || (scope === "here" && rows)) return;
+  if (pending || scope === "fav" || (rows && full === (scope === "all"))) return;
   pending = scope === "here" ? "site" : "search";
   hint.textContent = "";
   port.postMessage(pending);
@@ -148,10 +148,12 @@ function filter() {
     copy.title = row.title + "\n" + address.textContent + " " + id.textContent;
     const fill = document.createElement("button");
     fill.className = "fill";
-    fill.setAttribute("aria-label","Fill once: " + row.title + " " + row.uuid.slice(0,8));
-    fill.textContent = "Fill once…";
+    const quick = scope === "here" && row.quickFill === true;
+    const selectedScope = scope;
+    fill.setAttribute("aria-label",(quick ? "Fill: " : "Fill once: ") + row.title + " " + row.uuid.slice(0,8));
+    fill.textContent = quick ? "Fill" : "Fill once…";
     fill.onclick = () => {
-      port.postMessage({kind:"fill",uuid:row.uuid});
+      port.postMessage({kind:"fill",uuid:row.uuid,scope:selectedScope,quick});
       reset();
       hint.textContent = "Checking the login form…";
     };
@@ -168,6 +170,7 @@ field.addEventListener("input", () => {
   filter();
 });
 function render(state) {
+  if (state?.kind === "filled") return window.close();
   if (state?.kind === "approval") {
     hint.textContent = "Review this request in RustPass.";
     return;

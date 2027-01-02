@@ -11,6 +11,71 @@ use uuid::Uuid;
 
 type Records = BTreeMap<String, StoredAssociation>;
 
+const QUICK: &str = "firefox_quick_fill";
+type Grants = BTreeMap<String, String>;
+
+fn grants(record: &StoredAssociation) -> Grants {
+    record
+        .settings
+        .get(QUICK)
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default()
+}
+
+pub(crate) fn quick_accounts(
+    db: &Database,
+    id: &str,
+    page: &str,
+) -> std::collections::BTreeSet<String> {
+    serde_json::from_str::<Records>(raw(db))
+        .ok()
+        .and_then(|records| {
+            records
+                .get(id)
+                .filter(|r| r.endpoint.as_deref() == Some(FIREFOX))
+                .map(grants)
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(uuid, origin)| (origin == page).then_some(uuid))
+        .collect()
+}
+
+// Only called after the desktop has rechecked the displayed account and pairing.
+pub(crate) fn remember(db: &mut Database, id: &str, uuid: &str, page: &str) -> bool {
+    let Ok(mut records) = serde_json::from_str::<Records>(raw(db)) else {
+        return false;
+    };
+    let Some(record) = records.get_mut(id) else {
+        return false;
+    };
+    if record.endpoint.as_deref() != Some(FIREFOX)
+        || record.settings.get(FIREFOX_SEARCH) != Some(&Value::Bool(true))
+        || !page.starts_with("https://")
+    {
+        return false;
+    }
+    let mut accounts = grants(record);
+    accounts.insert(uuid.to_owned(), page.to_owned());
+    record
+        .settings
+        .insert(QUICK.into(), serde_json::json!(accounts));
+    let Ok(updated) = serde_json::to_string(&records) else {
+        return false;
+    };
+    db.meta
+        .custom_data
+        .insert(BROWSER_ASSOC_KEY.into(), updated);
+    true
+}
+
+pub(crate) struct Grant {
+    pub title: Option<String>,
+    pub uuid: String,
+    pub origin: String,
+    pub revoke: bool,
+}
+
 pub(crate) struct Connection {
     pub id: String,
     pub name: String,
@@ -18,6 +83,7 @@ pub(crate) struct Connection {
     pub created: Option<Timestamp>,
     pub enabled: bool,
     pub revoke: bool,
+    pub grants: Vec<Grant>,
     initial: bool,
 }
 
@@ -68,6 +134,19 @@ impl Draft {
                 firefox,
                 created: pairing_time(&record),
                 id,
+                grants: grants(&record)
+                    .into_iter()
+                    .map(|(uuid, origin)| Grant {
+                        title: Uuid::parse_str(&uuid)
+                            .ok()
+                            .and_then(|id| db.root.find_entry_by_uuid(id))
+                            .filter(|entry| !entry.is_title_protected(&db.meta))
+                            .map(|entry| entry.title.chars().take(80).collect()),
+                        uuid,
+                        origin,
+                        revoke: false,
+                    })
+                    .collect(),
                 name: record.name,
                 enabled,
                 initial: enabled,
@@ -85,7 +164,7 @@ impl Draft {
     pub fn changed(&self) -> bool {
         self.connections
             .iter()
-            .any(|c| c.revoke || c.enabled != c.initial)
+            .any(|c| c.revoke || c.enabled != c.initial || c.grants.iter().any(|g| g.revoke))
     }
 
     pub fn stale(&self, db: &Database) -> bool {
@@ -113,7 +192,20 @@ impl Draft {
             }
             if connection.revoke {
                 records.remove(&connection.id);
-            } else if connection.enabled != connection.initial {
+                continue;
+            }
+            if connection.firefox && connection.grants.iter().any(|g| g.revoke) {
+                let mut kept = grants(record);
+                for grant in &connection.grants {
+                    if grant.revoke {
+                        kept.remove(&grant.uuid);
+                    }
+                }
+                record
+                    .settings
+                    .insert(QUICK.into(), serde_json::json!(kept));
+            }
+            if connection.enabled != connection.initial {
                 if !connection.firefox {
                     return false;
                 }
@@ -175,11 +267,14 @@ mod tests {
         let mut draft = Draft::load(&db);
         draft.connections[0].enabled = true;
         assert!(draft.apply(&mut db));
+        let account = Uuid::new_v4().simple().to_string();
+        assert!(remember(&mut db, "a", &account, "https://example.test"));
         let bytes = db.to_kdbx_bytes(&credentials).unwrap();
         let mut reopened = Database::from_kdbx_bytes(&bytes, &credentials).unwrap();
         assert!(firefox_search_enabled(&reopened, "a", &[1; 32]));
         assert!(!firefox_search_enabled(&reopened, "b", &[2; 32]));
 
+        assert!(quick_accounts(&reopened, "a", "https://example.test").contains(&account));
         let mut draft = Draft::load(&reopened);
         draft.connections[0].revoke = true;
         assert!(draft.apply(&mut reopened));

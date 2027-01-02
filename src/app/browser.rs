@@ -54,6 +54,7 @@ enum ActiveBrowserPrompt {
         peer: Arc<firefox::Peer>,
         request: Value,
         shown: Option<Box<firefox::Selection>>,
+        remember: bool,
         window: firefox::ApprovalWindow,
         reply_tx: mpsc::SyncSender<Value>,
     },
@@ -404,7 +405,10 @@ impl RustPassApp {
                 };
                 let db = self.active_session().and_then(|s| s.db.as_ref());
                 // A site lookup returns metadata only. UUID selectors still require approval.
-                if req.inner["url"].is_string() && req.inner["url"] == req.inner["submitUrl"] {
+                if req.inner.get("siteEntry").is_none()
+                    && req.inner["url"].is_string()
+                    && req.inner["url"] == req.inner["submitUrl"]
+                {
                     let response = match db {
                         Some(db) => peer.list(db, &req.inner),
                         None => json!({"error":"Database not opened","errorCode":"1"}),
@@ -412,15 +416,24 @@ impl RustPassApp {
                     let _ = req.reply_tx.send(response);
                     return;
                 }
-                if db.and_then(|db| peer.select(db, &req.inner)).is_none() {
+                let Some((db, entry)) =
+                    db.and_then(|db| peer.select(db, &req.inner).map(|entry| (db, entry)))
+                else {
                     let code = if db.is_none() { "1" } else { "15" };
                     let error = json!({"error":"Fill unavailable","errorCode":code});
                     let _ = req.reply_tx.send(error);
+                    return;
+                };
+                if entry.quick {
+                    if peer.live() {
+                        let _ = req.reply_tx.send(entry.reply(db));
+                    }
                     return;
                 }
                 self.browser
                     .prompts
                     .push_back(ActiveBrowserPrompt::FirefoxFill {
+                        remember: false,
                         peer,
                         request: req.inner,
                         shown: None,
@@ -754,6 +767,7 @@ impl RustPassApp {
                 peer,
                 request,
                 shown,
+                remember,
                 window,
                 reply_tx,
             } => {
@@ -782,7 +796,14 @@ impl RustPassApp {
                 let ((), closed) = form_dialog(
                     ctx,
                     "firefox_fill_once",
-                    (t.fx_fill_title, t.cancel),
+                    (
+                        if entry.site {
+                            t.fx_quick_title
+                        } else {
+                            t.fx_fill_title
+                        },
+                        t.cancel,
+                    ),
                     500.0,
                     &palette,
                     |ui| {
@@ -805,9 +826,17 @@ impl RustPassApp {
                             };
                             ui.label(RichText::new(warning).strong());
                         }
+                        if entry.site {
+                            ui.checkbox(remember, t.fx_quick_consent);
+                        }
                         ui.add_space(14.0);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let once = ui.add(primary_button(t.fx_fill_once, &palette));
+                            let label = if *remember {
+                                t.fx_quick_allow
+                            } else {
+                                t.fx_fill_once
+                            };
+                            let once = ui.add(primary_button(label, &palette));
                             allow = once.clicked_by(egui::PointerButton::Primary);
                             let stop = ui.add(secondary_button(t.cancel, &palette));
                             stop.request_focus();
@@ -824,12 +853,37 @@ impl RustPassApp {
                     reply_rejected(prompt);
                 } else if allow {
                     // The prompt has been popped. Never requeue after an approval attempt.
-                    let reply = peer
+                    let current = peer
                         .select(db, request)
-                        .filter(|current| current == entry && !window.expired() && peer.live())
-                        .map(|current| current.reply(db))
-                        .unwrap_or_else(|| json!({"error":"Fill unavailable","errorCode":"15"}));
-                    let _ = reply_tx.send(reply);
+                        .filter(|current| current == entry && !window.expired() && peer.live());
+                    let Some(current) = current else {
+                        reply_rejected(prompt);
+                        return;
+                    };
+                    let reply = current.reply(db);
+                    let mut save = false;
+                    if *remember {
+                        let auto_save = self.settings.auto_save_on_change;
+                        let Some(sess) = self.active_session_mut() else {
+                            return;
+                        };
+                        if !sess
+                            .db
+                            .as_mut()
+                            .is_some_and(|db| peer.remember(db, request, entry))
+                        {
+                            reply_rejected(prompt);
+                            return;
+                        }
+                        sess.mark_dirty();
+                        save = auto_save && sess.path.is_some();
+                    }
+                    if peer.live() && !window.expired() {
+                        let _ = reply_tx.send(reply);
+                    }
+                    if save {
+                        self.save_active_vault(false);
+                    }
                 } else {
                     self.browser.prompts.push_front(prompt);
                 }

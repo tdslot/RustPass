@@ -42,7 +42,9 @@ function start(records = new Map()) {
     };
   }
   vm.runInNewContext(fs.readFileSync(__dirname+"/addon/background.js","utf8"), {
-    createVaultSearch:()=>({invalidate(){},clear(){},run(view,lookup){
+    createVaultSearch:()=>({invalidate(){},clear(){},fill(view,uuid,lookup,scope,quick){
+      h.search=lookup("https://example.test",()=>true,uuid,()=>{},scope==="here",view,quick);
+    },run(view,lookup){
       h.search=lookup("https://example.test",()=>true);
     }}),
     browser, nacl, indexedDB:{}, crypto, createPairingStore:()=>store, rustPassChannel,
@@ -189,6 +191,27 @@ test("site lookup and polling never request the full vault listing",async()=>{
   h.click("search");
   await h.search;
   assert.equal(h.calls.filter(a=>a==="get-database-entries").length,1);
+});
+
+test("site selections use the origin route while vault selections use by-UUID",async()=>{
+  const h=start();
+  await flush();
+  h.click("pair");
+  await flush();
+  const uuid="b".repeat(32);
+  for (const quick of [false,true]) {
+    h.click({kind:"fill",uuid,scope:"here",quick});
+    await h.search;
+    assert.equal(h.siteArgs.url,"https://example.test");
+    assert.equal(h.siteArgs.submitUrl,h.siteArgs.url);
+    assert.equal(h.siteArgs.siteEntry,uuid);
+    assert.equal(h.siteArgs.quickFill,quick);
+  }
+  h.click({kind:"fill",uuid,scope:"all",quick:false});
+  await h.search;
+  assert.equal(h.siteArgs.url,"keepassxc://by-uuid/"+uuid);
+  assert.equal(h.siteArgs.quickFill,undefined);
+  assert.equal(h.siteArgs.siteEntry,undefined);
 });
 
 test("disabled vault search keeps the pairing online across scope changes", async()=>{

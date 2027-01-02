@@ -42,7 +42,7 @@ function connect() {
   c.channel = rustPassChannel(nacl, request => new Promise((resolve, reject) => {
     if (c !== current || c.reject) return reject(new Error("Invalid session"));
     // Only the desktop knows when a queued approval prompt becomes visible.
-    const interactive = request.action === "associate" || (request.action === "get-logins" && c.filling);
+    const interactive = request.action === "associate" || (request.action === "get-logins" && c.filling && !c.quick);
     const deadline = interactive ? undefined : setTimeout(() => drop(c), 8000);
     function finish(fn, value) {
       clearTimeout(deadline);
@@ -125,7 +125,7 @@ async function poll(pair = false) {
   }
 }
 
-async function lookup(origin, live, uuid, onCancel, siteOnly = false, view) {
+async function lookup(origin, live, uuid, onCancel, siteOnly = false, view, quick = false) {
   const c = current;
   if (!c || state !== "connected") throw Error("Disconnected");
   await c.checking;
@@ -138,10 +138,15 @@ async function lookup(origin, live, uuid, onCancel, siteOnly = false, view) {
     const {id, key} = saved;
     if (uuid) onCancel(() => { if (current === c) drop(c); });
     c.filling = Boolean(uuid);
-    const result = await c.channel.call(uuid || siteOnly ? "get-logins" : "get-database-entries", {
-      ...(uuid ? {url:"keepassxc://by-uuid/" + uuid} : siteOnly ? {url:origin} : {}),
-      hash, submitUrl:origin, keys:[{id,key}]
-    });
+    c.quick = quick;
+    const args = {hash, submitUrl:origin, keys:[{id,key}]};
+    if (siteOnly) {
+      args.url = origin;
+      if (uuid) Object.assign(args, {siteEntry:uuid, quickFill:quick});
+    } else if (uuid) {
+      args.url = "keepassxc://by-uuid/" + uuid;
+    }
+    const result = await c.channel.call(uuid || siteOnly ? "get-logins" : "get-database-entries", args);
     if (current !== c || (!result.errorCode && result.hash !== hash)) throw Error("Wrong vault");
     if (uuid) onCancel(undefined);
     if (result.errorCode === "1") drop(c,"locked");
@@ -158,6 +163,7 @@ async function lookup(origin, live, uuid, onCancel, siteOnly = false, view) {
     throw error;
   } finally {
     c.filling = false;
+    c.quick = false;
     c.busy = false;
     if (current === c) schedule(15000);
   }
@@ -171,7 +177,7 @@ browser.runtime.onConnect.addListener(view => {
   view.onDisconnect.addListener(() => { search.clear(view); views.delete(view); });
   view.onMessage.addListener(action => {
     if (action?.kind === "fill" && views.has(view) && state === "connected") {
-      search.fill(view, action.uuid, lookup);
+      search.fill(view, action.uuid, lookup, action.scope, action.quick);
     }
     if (views.has(view) && state === "connected") {
       if (action === "site" || action === "search") {

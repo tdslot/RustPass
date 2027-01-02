@@ -129,16 +129,22 @@ test("popup filters locally and clears results when the connection drops",()=>{
   assert.equal(list.children.length,1);
   input.value="";
   input.input();
+  assert.equal(sent.at(-1),"site");
+  receive({kind:"listing",origin:row.url,rows:[{...row,quickFill:true}]});
+  assert.equal(list.children[0].children[2].textContent,"Fill");
   assert.equal(list.children.length,1);
   assert.equal(nodes.get("#here")["aria-pressed"],"true");
   input.value="example.test";
   input.input();
+  assert.equal(sent.at(-1),"search");
+  receive({kind:"listing",origin:row.url,rows:[row,{...row,title:"<img>",url:"https://other.example.test",uuid:"b".repeat(32)}]});
+  assert.equal(list.children[0].children[2].textContent,"Fill once…");
   assert.equal(list.children.length,2);
   input.value="<img>";
   input.input();
   assert.equal(list.children.length,1);
   assert.equal(list.children[0].children[1].children[0].textContent,"<img>");
-  assert.deepEqual(sent,["site","search"]);
+  assert.deepEqual(sent.slice(-2),["site","search"]);
   receive({kind:"clear"});
   input.value="o";
   input.input();
@@ -146,7 +152,7 @@ test("popup filters locally and clears results when the connection drops",()=>{
   input.input();
   receive({kind:"listing",origin:row.url,rows:[row]});
   assert.equal(list.children.length,1);
-  assert.deepEqual(sent,["site","search","site"]);
+  assert.deepEqual(sent.slice(-3),["site","search","site"]);
   receive({kind:"clear"});
   input.value="orb";
   input.input();
@@ -164,32 +170,38 @@ test("popup filters locally and clears results when the connection drops",()=>{
   assert.equal(icon["aria-pressed"],"true");
   nodes.get("#fav").onclick();
   assert.equal(list.children.length,1);
-  assert.equal(sent.length,5);
+  assert.equal(sent.length,7);
   list.children[0].children[2].onclick();
-  assert.equal(sent.length,6);
-  assert.equal(sent[5].kind,"fill");
-  assert.equal(sent[5].uuid,second.uuid);
+  assert.equal(sent.length,8);
+  assert.equal(sent[7].kind,"fill");
+  assert.equal(sent[7].uuid,second.uuid);
   assert.equal(list.children.length,0);
   receive({kind:"fillFailed"});
   assert.equal(nodes.get("#search").hidden,false);
   nodes.get("#fav").onclick();
   assert.equal(list.children.length,0);
-  assert.equal(sent.length,7);
+  assert.equal(sent.length,9);
   nodes.get("#here").onclick();
-  assert.equal(sent[6],"site");
+  assert.equal(sent[8],"site");
   receive({kind:"listing",origin:row.url,rows:[row]});
   assert.equal(list.children.length,1);
   nodes.get("#widen").onclick();
-  assert.equal(sent[7],"search");
+  assert.equal(sent[9],"search");
   receive({kind:"listing",origin:row.url,rows:[row,{...second,url:row.url+":8443"}]});
   assert.equal(list.children.length,2);
-  assert.equal(sent.length,8);
+  assert.equal(sent.length,10);
   nodes.get("#here").onclick();
+  assert.equal(sent.at(-1),"site");
+  receive({kind:"listing",origin:row.url,rows:[{...row,quickFill:true}]});
+  assert.equal(list.children[0].children[2].textContent,"Fill");
   assert.equal(list.children.length,1);
   input.value="orb";
   input.input();
+  assert.equal(sent.at(-1),"search");
+  receive({kind:"listing",origin:row.url,rows:[row,{...row,url:"https://other.example.test",uuid:"b".repeat(32)}]});
+  assert.equal(list.children[0].children[2].textContent,"Fill once…");
   assert.equal(list.children.length,2);
-  assert.equal(sent.length,8);
+  assert.equal(sent.length,12);
   receive({kind:"clear"});
   for (const scope of ["here","all","here"]) {
     nodes.get("#"+scope).onclick();
@@ -209,7 +221,7 @@ test("popup filters locally and clears results when the connection drops",()=>{
   assert.equal(nodes.get("#search").hidden,true);
 });
 
-async function setupFill() {
+async function setupFill(siteOnly=false, entry=row) {
   const f = fixture();
   const probe = f.api.scripting.executeScript;
   f.inserted = [];
@@ -230,7 +242,7 @@ async function setupFill() {
     f.send("prepared");
     return [{frameId:0,documentId:"doc",result:true}];
   };
-  await f.search.run(f.view,async()=>({success:"true",entries:[row]}));
+  await f.search.run(f.view,async()=>({success:"true",entries:[entry]}),siteOnly);
   return f;
 }
 
@@ -442,4 +454,36 @@ test("desktop expiry is distinct from cancellation and never delivers a login",a
     assert.deepEqual(f.inserted,[]);
     assert.equal(f.search.takeFailure(),reason);
   }
+});
+
+test("Quick Fill requires a site listing and sends only the selected account once",async()=>{
+  const granted={...row,quickFill:true};
+  const f=await setupFill(true,granted);
+  assert.equal(f.messages[0].rows[0].quickFill,true);
+  let calls=0;
+  const lookup=async(origin,live,id,cancel,siteOnly,view,quick)=>{
+    calls++;
+    assert.ok(live() && siteOnly && quick);
+    assert.equal(origin,row.url);
+    assert.equal(id,row.uuid);
+    return {success:"true",entries:[synthetic]};
+  };
+  await f.search.fill(f.view,row.uuid,lookup,"here",true);
+  await f.search.fill(f.view,row.uuid,lookup,"here",true);
+  assert.equal(calls,1);
+  assert.equal(f.inserted.length,1);
+  assert.ok(!f.messages.some(m=>m.kind==="approval"));
+  for(const g of [await setupFill(false,granted),await setupFill(),await setupFill(true)]) {
+    await g.search.fill(g.view,row.uuid,lookup,"here",true);
+    assert.equal(g.inserted.length,0);
+  }
+  assert.equal(calls,1);
+  const fav=await setupFill(true,granted);
+  await fav.search.fill(fav.view,row.uuid,async(...args)=>{
+    assert.equal(args[4],false);
+    assert.equal(args[6],false);
+    return {errorCode:"7"};
+  },"fav",false);
+  assert.ok(fav.messages.some(m=>m.kind==="approval"));
+  assert.equal(fav.inserted.length,0);
 });
