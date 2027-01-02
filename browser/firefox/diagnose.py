@@ -1,4 +1,5 @@
 """Check the lab registration and proxy handshake without opening any vault."""
+import argparse
 import base64
 import json
 import os
@@ -16,7 +17,9 @@ def check():
               if mac else ".mozilla/native-messaging-hosts")
     name = "org.rustpass.firefox_lab"
     manifest = Path.home() / folder / (name + ".json")
-    settings = root / "firefox-test.json"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=root / "firefox-test.json")
+    settings = parser.parse_args().config
     if settings.is_file():
         enabled = json.loads(settings.read_text()).get("browser_integration_enabled")
         print("Lab settings: integration", "enabled" if enabled else "disabled")
