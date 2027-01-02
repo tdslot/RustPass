@@ -115,7 +115,7 @@ impl Listener {
     ) -> Result<(), super::IpcBindError> {
         let (tx, rx) = mpsc::channel();
         let peers = self.peers.clone();
-        let server = IpcServer::start(endpoint, move |mut stream| {
+        let server = IpcServer::start_duplex(endpoint, move |mut stream| {
             let Ok(control) = stream.try_clone() else {
                 return;
             };
@@ -132,13 +132,14 @@ impl Listener {
                 clients.push(Arc::downgrade(&peer));
             }
             // Keep observing EOF even while the GUI is waiting for a pairing decision.
-            let Ok(mut reader) = stream.try_clone() else {
+            let Ok(reader) = stream.try_clone() else {
                 return;
             };
             let (send, requests) = mpsc::sync_channel(1);
             let watch = peer.clone();
             let wake = ctx.clone();
             std::thread::spawn(move || {
+                let mut reader = std::io::BufReader::new(reader);
                 while let Ok(Some(request)) = read_ipc_json(&mut reader) {
                     if send.try_send(request).is_err() {
                         break;

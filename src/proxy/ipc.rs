@@ -8,6 +8,9 @@
 //!   (`0o600` permissions).
 //! - **macOS**: Unix Domain Socket `$TMPDIR/org.keepassxc.KeePassXC.BrowserServer` (`0o600`).
 //!
+//! The independent Firefox transport uses full-duplex overlapped handles on Windows;
+//! the legacy KeePassXC transport retains synchronous handles.
+//!
 //! Framing: raw UTF-8 JSON objects (up to [`crate::proxy::MAX_NATIVE_MESSAGE_BYTES`]), compatible
 //! with both `rustpass-proxy` and the official `keepassxc-proxy` binary.
 
@@ -254,7 +257,7 @@ pub fn write_ipc_json<W: Write>(writer: &mut W, value: &Value) -> Result<()> {
 /// Platform stream connected over local IPC (implements `Read + Write`).
 pub struct IpcStream {
     #[cfg(windows)]
-    inner: std::fs::File,
+    inner: WindowsStream,
     #[cfg(unix)]
     inner: std::os::unix::net::UnixStream,
 }
@@ -271,28 +274,37 @@ impl IpcStream {
         let _ = self.inner.shutdown(std::net::Shutdown::Both);
         #[cfg(windows)]
         {
-            use std::os::windows::io::AsRawHandle;
-            // SAFETY: this live handle is a clone of the server pipe instance.
-            unsafe {
-                windows_sys::Win32::System::Pipes::DisconnectNamedPipe(
-                    self.inner.as_raw_handle() as _
-                );
-            }
+            self.inner.disconnect_server();
         }
     }
 
     /// Connects as a client (`rustpass-proxy`) to `endpoint`.
     pub fn connect(endpoint: &IpcEndpoint) -> std::io::Result<Self> {
+        Self::connect_with_mode(endpoint, false)
+    }
+
+    /// Connects to an endpoint requiring independent simultaneous reads and writes.
+    pub fn connect_duplex(endpoint: &IpcEndpoint) -> std::io::Result<Self> {
+        Self::connect_with_mode(endpoint, true)
+    }
+
+    fn connect_with_mode(endpoint: &IpcEndpoint, duplex: bool) -> std::io::Result<Self> {
         #[cfg(windows)]
         {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OVERLAPPED;
             let file = std::fs::OpenOptions::new()
                 .read(true)
                 .write(true)
+                .custom_flags(if duplex { FILE_FLAG_OVERLAPPED } else { 0 })
                 .open(&endpoint.address)?;
-            Ok(Self { inner: file })
+            Ok(Self {
+                inner: WindowsStream::new(file, duplex),
+            })
         }
         #[cfg(unix)]
         {
+            let _ = duplex;
             let stream = std::os::unix::net::UnixStream::connect(&endpoint.address)?;
             Ok(Self { inner: stream })
         }
@@ -331,9 +343,31 @@ impl IpcServer {
     where
         F: Fn(IpcStream) + Send + Sync + 'static,
     {
+        Self::start_with_mode(endpoint, on_client, false)
+    }
+
+    /// Starts an endpoint whose reader and writer can operate concurrently.
+    pub fn start_duplex<F>(
+        endpoint: IpcEndpoint,
+        on_client: F,
+    ) -> std::result::Result<Self, IpcBindError>
+    where
+        F: Fn(IpcStream) + Send + Sync + 'static,
+    {
+        Self::start_with_mode(endpoint, on_client, true)
+    }
+
+    fn start_with_mode<F>(
+        endpoint: IpcEndpoint,
+        on_client: F,
+        duplex: bool,
+    ) -> std::result::Result<Self, IpcBindError>
+    where
+        F: Fn(IpcStream) + Send + Sync + 'static,
+    {
         let stop = Arc::new(AtomicBool::new(false));
         let handler = Arc::new(on_client);
-        let thread = start_server_platform(&endpoint, Arc::clone(&stop), handler)?;
+        let thread = start_server_platform(&endpoint, Arc::clone(&stop), handler, duplex)?;
         Ok(Self {
             endpoint,
             stop,
@@ -368,9 +402,15 @@ impl Drop for IpcServer {
 // ---------------------------------------------------------------------------
 
 #[cfg(windows)]
+mod windows_duplex;
+#[cfg(windows)]
+use windows_duplex::WindowsStream;
+
+#[cfg(windows)]
 fn create_owner_only_pipe(
     name_wide: &[u16],
     first_instance: bool,
+    duplex: bool,
 ) -> std::io::Result<std::fs::File> {
     use std::os::windows::io::FromRawHandle;
     use windows_sys::Win32::Foundation::{
@@ -379,7 +419,7 @@ fn create_owner_only_pipe(
     use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
     use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX,
+        FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX,
     };
     use windows_sys::Win32::System::Pipes::{
         CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
@@ -409,6 +449,7 @@ fn create_owner_only_pipe(
     };
 
     let open_mode = PIPE_ACCESS_DUPLEX
+        | if duplex { FILE_FLAG_OVERLAPPED } else { 0 }
         | if first_instance {
             FILE_FLAG_FIRST_PIPE_INSTANCE
         } else {
@@ -454,6 +495,7 @@ fn start_server_platform<F>(
     endpoint: &IpcEndpoint,
     stop: Arc<AtomicBool>,
     handler: Arc<F>,
+    duplex: bool,
 ) -> std::result::Result<std::thread::JoinHandle<()>, IpcBindError>
 where
     F: Fn(IpcStream) + Send + Sync + 'static,
@@ -469,7 +511,7 @@ where
         .collect();
 
     // Create the first pipe instance synchronously so `AlreadyInUse` is reported immediately.
-    let first_pipe = create_owner_only_pipe(&name_wide, true).map_err(|e| {
+    let first_pipe = create_owner_only_pipe(&name_wide, true, duplex).map_err(|e| {
         if e.kind() == std::io::ErrorKind::AddrInUse {
             IpcBindError::AlreadyInUse
         } else {
@@ -484,15 +526,19 @@ where
             while !stop.load(Ordering::SeqCst) {
                 let pipe = match next_pipe.take() {
                     Some(p) => p,
-                    None => match create_owner_only_pipe(&name_wide, false) {
+                    None => match create_owner_only_pipe(&name_wide, false, duplex) {
                         Ok(p) => p,
                         Err(_) => break,
                     },
                 };
-                // SAFETY: `pipe` is a valid server-side named pipe handle.
-                let connected = unsafe {
-                    let ok = ConnectNamedPipe(pipe.as_raw_handle() as _, std::ptr::null_mut());
-                    ok != 0 || GetLastError() == ERROR_PIPE_CONNECTED
+                let connected = if duplex {
+                    windows_duplex::accept(&pipe, &stop).is_ok()
+                } else {
+                    // SAFETY: the legacy pipe uses synchronous I/O.
+                    unsafe {
+                        let ok = ConnectNamedPipe(pipe.as_raw_handle() as _, std::ptr::null_mut());
+                        ok != 0 || GetLastError() == ERROR_PIPE_CONNECTED
+                    }
                 };
                 if stop.load(Ordering::SeqCst) {
                     break;
@@ -503,7 +549,11 @@ where
                 let handler = Arc::clone(&handler);
                 let _ = std::thread::Builder::new()
                     .name("rustpass-browser-client".to_string())
-                    .spawn(move || handler(IpcStream { inner: pipe }));
+                    .spawn(move || {
+                        handler(IpcStream {
+                            inner: WindowsStream::new(pipe, duplex),
+                        });
+                    });
             }
         })
         .map_err(|e| IpcBindError::Os(e.to_string()))
@@ -518,6 +568,7 @@ fn start_server_platform<F>(
     endpoint: &IpcEndpoint,
     stop: Arc<AtomicBool>,
     handler: Arc<F>,
+    _duplex: bool,
 ) -> std::result::Result<std::thread::JoinHandle<()>, IpcBindError>
 where
     F: Fn(IpcStream) + Send + Sync + 'static,
@@ -604,6 +655,71 @@ mod tests {
         assert_eq!(read_ipc_json(&mut cursor).unwrap(), Some(m1));
         assert_eq!(read_ipc_json(&mut cursor).unwrap(), Some(m2));
         assert_eq!(read_ipc_json(&mut cursor).unwrap(), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn duplex_pipe_replies_while_both_readers_wait_and_closes_on_invalidate() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let timeout = Duration::from_secs(5);
+        let ep = IpcEndpoint::for_test();
+        let (control_tx, control_rx) = mpsc::channel();
+        let (server_idle_tx, server_idle_rx) = mpsc::channel();
+        let (closed_tx, closed_rx) = mpsc::channel();
+        let server = IpcServer::start_duplex(ep.clone(), move |mut writer| {
+            let mut reader = writer.try_clone().unwrap();
+            control_tx.send(writer.try_clone().unwrap()).unwrap();
+            let (req_tx, req_rx) = mpsc::channel();
+            let idle = server_idle_tx.clone();
+            let closed = closed_tx.clone();
+            std::thread::spawn(move || {
+                let request = read_ipc_json(&mut reader).unwrap().unwrap();
+                req_tx.send(request).unwrap();
+                idle.send(()).unwrap();
+                let result = read_ipc_json(&mut reader);
+                closed.send(!matches!(result, Ok(Some(_)))).unwrap();
+            });
+            let request = req_rx.recv_timeout(timeout).unwrap();
+            write_ipc_json(&mut writer, &json!({"echo": request["msg"]})).unwrap();
+        })
+        .unwrap();
+
+        let mut writer = IpcStream::connect_duplex(&ep).unwrap();
+        let mut reader = writer.try_clone().unwrap();
+        let control = control_rx.recv_timeout(timeout).unwrap();
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let (client_idle_tx, client_idle_rx) = mpsc::channel();
+        let (client_closed_tx, client_closed_rx) = mpsc::channel();
+        let client = std::thread::spawn(move || {
+            client_idle_tx.send(()).unwrap();
+            let reply = read_ipc_json(&mut reader);
+            reply_tx.send(reply).unwrap();
+            let result = read_ipc_json(&mut reader);
+            client_closed_tx.send(!matches!(result, Ok(Some(_)))).unwrap();
+        });
+        client_idle_rx.recv_timeout(timeout).unwrap();
+        // Send via a separate thread: a synchronous client handle could block
+        // before the first request reaches the server.
+        let (sent_tx, sent_rx) = mpsc::channel();
+        let sender = std::thread::spawn(move || {
+            sent_tx
+                .send(write_ipc_json(&mut writer, &json!({"msg": "duplex"})))
+                .unwrap();
+        });
+        let sent = sent_rx.recv_timeout(timeout);
+        let idle = server_idle_rx.recv_timeout(timeout);
+        let reply = reply_rx.recv_timeout(timeout);
+        control.disconnect_server();
+        assert!(sent.unwrap().is_ok());
+        idle.unwrap();
+        assert_eq!(reply.unwrap().unwrap(), Some(json!({"echo": "duplex"})));
+        assert!(closed_rx.recv_timeout(timeout).unwrap());
+        assert!(client_closed_rx.recv_timeout(timeout).unwrap());
+        sender.join().unwrap();
+        client.join().unwrap();
+        drop(server);
     }
 
     #[test]

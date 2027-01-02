@@ -6,7 +6,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--install")) {
         return install();
     }
-    let mut reader = IpcStream::connect(&IpcEndpoint::firefox()?)?;
+    let reader = IpcStream::connect_duplex(&IpcEndpoint::firefox()?)?;
     let mut writer = reader.try_clone()?;
     // Either EOF must end the host even when the opposite side is idle.
     std::thread::spawn(move || {
@@ -18,6 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         std::process::exit(0);
     });
+    let mut reader = std::io::BufReader::new(reader);
     let mut output = std::io::stdout().lock();
     while let Some(response) = read_ipc_json(&mut reader)? {
         write_native_message(&mut output, &response)?;
