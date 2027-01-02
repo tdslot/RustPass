@@ -36,7 +36,8 @@ Use the same name for the same thing from the welcome screen through the menus, 
 
 - **Browser connection** is the link between one browser extension installation and one vault. The desktop asks before creating one, and each can be revoked. The protocol behind it calls it an association, and creating one is pairing.
 - **Vault search** is an optional permission of one connection that lets the extension list the titles and saved sites of the unlocked vault. It is off by default, and pairing alone never grants it.
-- **Fill once** is the only approval that releases a login found by vault search. It is valid for one request and is never remembered.
+- **Fill once** approves one request and never saves a permission.
+- **Quick Fill** lets a user click **Fill** under **This site** for a previously approved account, exact HTTPS origin and browser connection. **Fill and remember** grants that permission in RustPass.
 
 ## Translation examples
 

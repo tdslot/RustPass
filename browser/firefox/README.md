@@ -1,7 +1,7 @@
-# Firefox connection, vault search and one-time fill (#94)
+# Firefox connection, vault search and Quick Fill (#94)
 
 This slice of the [approved design](../../docs/security-firefox-prototype.md)
-pairs Firefox with a vault and supports opt-in toolbar search and one-time fill.
+pairs Firefox with a vault and supports opt-in toolbar search and one-time fill with optional Quick Fill.
 Use a disposable vault and a temporary Firefox 153+ profile. The extension
 uses activeTab and scripting for a top-frame document check. There are no
 persistent host permissions. Only a deliberate selection can request one login.
@@ -23,6 +23,20 @@ and verify nothing fills. The fixture rejects form submission.
 The prototype accepts one visible text/email field and one visible password
 field in the same form. Ambiguous forms and alternate submit actions are
 unsupported. Exact site matches sort first after explicit search.
+
+## Quick Fill check
+
+Use a disposable vault. Open the saved HTTPS origin and choose **Fill once…**
+under **This site**. Leave the checkbox clear to verify one-time approval.
+Repeat, check Quick Fill in RustPass and choose **Fill and remember**. Save
+the vault, lock and reopen it. Reset the form. The matching site row should
+now say **Fill**. Click it to fill both fields without a second prompt.
+Opening the popup alone must never fill anything.
+
+Verify another account on the same origin and the same account under
+**All logins** still require approval. Revoke the individual permission
+under **Vault settings → Browser**, apply and save. The site row must
+return to **Fill once…**. The browser connection should remain paired.
 
 ## Run from the checkout
 
@@ -74,13 +88,13 @@ unsupported. Exact site matches sort first after explicit search.
 The dedicated endpoint accepts key exchange, database hash, associate,
 test-associate, get-database-entries and get-logins. Both listing and
 fill require a verified connection and explicit search consent for that pairing.
-A site lookup returns only title, UUID and saved origin. A UUID lookup always
+A site listing returns title, UUID, saved origin and an optional Quick Fill hint. A UUID lookup always
 requires **Fill once** in RustPass, even for an exact match. **Cancel** has
 keyboard focus. Each approval has 60 seconds from first display. Closing
 the toolbar does not cancel a submitted choice. Switching tabs, navigating,
 changing the form or disconnecting invalidates it. After approval, return to
 the original window and visible form within 12 seconds. The extension never
-submits the form or saves a grant.
+submits the form or stores a grant locally. Only RustPass stores Quick Fill permissions in the vault.
 
 Each replacement port starts a new
 encrypted session. The key exchange and encrypted replies use the request
