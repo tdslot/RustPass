@@ -39,7 +39,10 @@ impl Operation {
         // zero initialization is required for unused offsets and status fields.
         let mut state: OVERLAPPED = unsafe { std::mem::zeroed() };
         state.hEvent = event;
-        Ok(Self { state, _event: owned })
+        Ok(Self {
+            state,
+            _event: owned,
+        })
     }
 
     // Called only after submission, using the same handle and OVERLAPPED.
@@ -78,10 +81,7 @@ pub(super) fn accept(file: &File, stop: &AtomicBool) -> io::Result<()> {
             // completion, so wait for its final result in either case.
             unsafe { CancelIoEx(handle, &op.state) };
             let _ = op.finish(file);
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "server stopped",
-            ));
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "server stopped"));
         }
         let mut bytes = 0;
         // SAFETY: same live handle, operation and event as at submission.

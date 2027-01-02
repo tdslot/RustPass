@@ -697,7 +697,9 @@ mod tests {
             let reply = read_ipc_json(&mut reader);
             reply_tx.send(reply).unwrap();
             let result = read_ipc_json(&mut reader);
-            client_closed_tx.send(!matches!(result, Ok(Some(_)))).unwrap();
+            client_closed_tx
+                .send(!matches!(result, Ok(Some(_))))
+                .unwrap();
         });
         client_idle_rx.recv_timeout(timeout).unwrap();
         // Send via a separate thread: a synchronous client handle could block
