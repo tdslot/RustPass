@@ -208,6 +208,9 @@ impl VaultSession {
     }
 
     pub(crate) fn mark_dirty(&mut self) {
+        if let Some(db) = self.db.as_mut() {
+            crate::proxy::firefox_permissions::reconcile(db);
+        }
         self.drag = None;
         self.undo_move = None;
         self.select_after_drop = None;

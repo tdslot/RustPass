@@ -1,7 +1,7 @@
 //! Metadata listing and selection share the same authentication and eligibility rules.
 use super::Session;
 use crate::model::{Database, Entry};
-use crate::proxy::firefox_permissions::quick_accounts;
+use crate::proxy::firefox_permissions::{origin, quick_accounts};
 use crate::proxy::{
     CHANNEL_ASSOCIATED_KEY, ENTRY_BROWSER_SETTINGS_KEY, database_hash, decode_association_key,
     firefox_search_enabled,
@@ -11,28 +11,6 @@ use url::Url;
 
 const MAX_ROWS: usize = 5_000;
 const MAX_BYTES: usize = 480 * 1024;
-
-fn origin(raw: &str) -> Option<String> {
-    let (_, rest) = raw.split_once("://")?;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    if authority.is_empty()
-        || authority.contains('@')
-        || authority.ends_with(':')
-        || raw.contains('\\')
-        || raw.chars().any(|c| c.is_control() || c.is_whitespace())
-    {
-        return None;
-    }
-    let url = Url::parse(raw).ok()?;
-    if !matches!(url.scheme(), "http" | "https")
-        || url.host_str()?.ends_with('.')
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return None;
-    }
-    Some(url.origin().ascii_serialization())
-}
 
 fn allowed(entry: &Entry, saved: &str, page: &str) -> bool {
     let Some(raw) = entry.custom_data.get(ENTRY_BROWSER_SETTINGS_KEY) else {
@@ -114,7 +92,10 @@ fn listing(db: &Database, page: &str, pairing: Option<&str>) -> Value {
             if pairing.is_some() && row["url"] != page {
                 continue;
             }
-            if row["uuid"].as_str().is_some_and(|id| quick.contains(id)) {
+            if row["uuid"]
+                .as_str()
+                .is_some_and(|id| quick.permits(id, entry))
+            {
                 row["quickFill"] = json!(true);
             }
             bytes += row.to_string().len() + usize::from(!rows.is_empty());
@@ -217,7 +198,8 @@ pub(super) fn select(session: &Session, db: &Database, req: &Value) -> Option<Se
     let quick = site && req["quickFill"].as_bool()?;
     if site
         && (row["url"] != page
-            || quick != quick_accounts(db, req["keys"][0]["id"].as_str()?, &page).contains(id))
+            || quick
+                != quick_accounts(db, req["keys"][0]["id"].as_str()?, &page).permits(id, entry))
     {
         return None;
     }

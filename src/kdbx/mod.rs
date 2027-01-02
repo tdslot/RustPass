@@ -127,7 +127,7 @@ impl Database {
 
         let header_slice = &file_bytes[0..header.header_end_offset];
 
-        match header.version {
+        let mut vault = match header.version {
             KdbxVersion::V4_0 { .. } => {
                 if header.header_end_offset + 64 > file_bytes.len() {
                     return Err(RustPassError::CorruptedFormat(
@@ -182,7 +182,7 @@ impl Database {
                 let (meta, root, deleted_objects) =
                     parse_keepass_xml(xml_str, &mut stream, &inner.binaries)?;
 
-                Ok(Self {
+                Self {
                     version: header.version,
                     cipher: header.cipher,
                     compression_gzip: header.compression_gzip,
@@ -191,7 +191,7 @@ impl Database {
                     meta,
                     root,
                     deleted_objects,
-                })
+                }
             }
             KdbxVersion::V3_1 => {
                 let ciphertext = &file_bytes[header.header_end_offset..];
@@ -236,7 +236,7 @@ impl Database {
 
                 let (meta, root, deleted_objects) = parse_keepass_xml(xml_str, &mut stream, &[])?;
 
-                Ok(Self {
+                Self {
                     version: KdbxVersion::V3_1,
                     cipher: header.cipher,
                     compression_gzip: header.compression_gzip,
@@ -245,14 +245,18 @@ impl Database {
                     meta,
                     root,
                     deleted_objects,
-                })
+                }
             }
-        }
+        };
+        crate::proxy::firefox_permissions::reconcile(&mut vault);
+        Ok(vault)
     }
 
     /// Serializes and encrypts `self` into a complete `.kdbx` binary buffer with freshly generated
     /// nonces, master seed, KDF salt, and inner stream key.
     pub fn to_kdbx_bytes(&mut self, credentials: &MasterCredentials) -> Result<Vec<u8>> {
+        // Also cover CLI edits and merges saved outside a desktop session.
+        crate::proxy::firefox_permissions::reconcile(self);
         // Always rotate salts/nonces on every save!
         let master_seed = random_array::<32>()?;
         let new_salt = random_array::<32>()?;

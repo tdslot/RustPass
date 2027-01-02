@@ -35,8 +35,15 @@ Opening the popup alone must never fill anything.
 
 Verify another account on the same origin and the same account under
 **All logins** still require approval. Revoke the individual permission
-under **Vault settings → Browser**, apply and save. The site row must
+under **Vault settings → Browser → Manage**, choose **Done**, apply and save. The site row must
 return to **Fill once…**. The browser connection should remain paired.
+
+Remember the login again. Rename it and verify **Fill** still works. Change
+the primary URL (even just its path) and restore the old URL. Verify that
+the permission stays gone. Repeat with a move to the recycle bin and restore.
+These changes clear this entry’s grants across profiles. **Revoke all** in
+**Manage** only affects the selected profile, including filtered-out rows.
+Cancel the confirmation or cancel vault settings to discard staged changes.
 
 ## Run from the checkout
 

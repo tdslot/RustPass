@@ -22,6 +22,7 @@ mod attachments;
 mod expiry;
 mod live_notes;
 mod master_password;
+mod quick_fill;
 mod sequence;
 use crate::ui::themes::{VaultPalette, mix, strength_color};
 use crate::ui::vectors::Icon;
@@ -1731,6 +1732,7 @@ fn connection_label<'a>(name: &'a str, id: &str) -> &'a str {
 /// Database Security & Encryption Settings modal.
 #[derive(Default)]
 pub struct DbSettingsModal {
+    quick_manager: Option<quick_fill::Manager>,
     browser_draft: crate::proxy::firefox_permissions::Draft,
     password: Option<master_password::PasswordDraft>,
     pub(crate) password_ready: bool,
@@ -1753,6 +1755,7 @@ pub struct DbSettingsModal {
 
 impl DbSettingsModal {
     pub fn load_from(&mut self, db: &Database) {
+        self.quick_manager = None;
         self.browser_draft = crate::proxy::firefox_permissions::Draft::load(db);
         self.password = None;
         self.password_request = None;
@@ -1823,6 +1826,12 @@ impl DbSettingsModal {
             }
             if submit || cancel {
                 self.password = None;
+            }
+            return false;
+        }
+        if let Some(manager) = &mut self.quick_manager {
+            if manager.render(ctx, &mut self.browser_draft, palette, t) {
+                self.quick_manager = None;
             }
             return false;
         }
@@ -1901,8 +1910,8 @@ impl DbSettingsModal {
         ui.label(semibold_text(title, 14.5).color(palette.text_primary));
         for connection in &mut draft.connections {
             card_divider(ui, palette);
-            let id = &connection.id;
-            ui.push_id(id, |ui| {
+            ui.push_id(connection.id.clone(), |ui| {
+                let id = &connection.id;
                 let row = egui::vec2(ui.available_width(), 42.0);
                 let layout = egui::Layout::right_to_left(egui::Align::Center);
                 ui.allocate_ui_with_layout(row, layout, |ui| {
@@ -1948,33 +1957,24 @@ impl DbSettingsModal {
                         palette,
                     );
                     if !connection.grants.is_empty() {
-                        ui.label(semibold_text(t.fx_quick_grants, 13.0));
-                        if connection.grants.iter().any(|grant| grant.revoke) {
-                            ui.colored_label(palette.warning, t.dbs_connections_hint);
-                        }
-                        for grant in &mut connection.grants {
-                            ui.push_id(&grant.uuid, |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    let action = if grant.revoke {
-                                        t.dbs_undo
-                                    } else {
-                                        t.dbs_revoke
-                                    };
-                                    if settings_secondary(ui, action, palette) {
-                                        grant.revoke = !grant.revoke;
+                        let count = connection.grants.iter().filter(|g| !g.revoke).count();
+                        ui.horizontal(|ui| {
+                            ui.label(semibold_text(
+                                format!("{} ({count})", t.fx_quick_grants),
+                                14.5,
+                            ));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if settings_secondary(ui, t.fx_manage, palette) {
+                                        self.quick_manager =
+                                            Some(quick_fill::Manager::new(connection));
                                     }
-                                    ui.vertical(|ui| {
-                                        if let Some(title) = &grant.title {
-                                            ui.add(egui::Label::new(title.as_str()).truncate());
-                                        }
-                                        ui.label(format!(
-                                            "{} · ID {:.8}",
-                                            grant.origin, grant.uuid
-                                        ))
-                                        .on_hover_text(&grant.uuid);
-                                    });
-                                });
-                            });
+                                },
+                            );
+                        });
+                        if count != connection.grants.len() {
+                            ui.colored_label(palette.warning, t.dbs_connections_hint);
                         }
                     }
                 }
@@ -2338,13 +2338,14 @@ mod tests {
         ));
         let mut account = Entry::new("Example");
         account.url = "https://example.test".into();
+        let uuid = account.uuid.simple().to_string();
+        db.root.entries.push(account);
         assert!(crate::proxy::firefox_permissions::remember(
             &mut db,
             "desktop",
-            &account.uuid.simple().to_string(),
-            &account.url
+            &uuid,
+            "https://example.test"
         ));
-        db.root.entries.push(account);
         let original = db.kdf.clone();
         let mut draft = DbSettingsModal::default();
         draft.load_from(&db);
@@ -2368,6 +2369,17 @@ mod tests {
                     assert!(draft.open);
                     assert_eq!(draft.argon2_iterations, 369);
                     assert_eq!(db.kdf, original);
+                    if page == VaultPage::Connections {
+                        draft.quick_manager = Some(quick_fill::Manager::new(
+                            &draft.browser_draft.connections[0],
+                        ));
+                        let mut manager_output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                            assert!(!draft.ui(ui.ctx(), &mut db, &palette, texts(lang)));
+                        });
+                        manager_output.textures_delta.clear();
+                        assert!(!draft.browser_draft.changed());
+                        draft.quick_manager = None;
+                    }
                 }
             }
         }
